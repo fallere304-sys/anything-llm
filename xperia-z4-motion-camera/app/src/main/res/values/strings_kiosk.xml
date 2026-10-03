@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kiosk_open">キオスク</string>
+    <string name="kiosk_home_camera">見守りカメラ</string>
+    <string name="kiosk_home_admin">管理（暗証番号）</string>
+
+    <string name="kiosk_pin_title">暗証番号を入力</string>
+    <string name="kiosk_pin_hint">4〜8桁の数字</string>
+    <string name="kiosk_pin_wrong">暗証番号が違います（あと%1$d回間違えると%2$d分間ロックされます）</string>
+    <string name="kiosk_pin_locked">暗証番号を続けて間違えたため、あと%1$d分お待ちください</string>
+    <string name="kiosk_pin_new">暗証番号（4〜8桁）</string>
+    <string name="kiosk_pin_again">もう一度入力</string>
+    <string name="kiosk_pin_mismatch">2つの入力が一致しません</string>
+    <string name="kiosk_pin_invalid">4〜8桁の数字にしてください</string>
+    <string name="kiosk_pin_current">現在の暗証番号</string>
+    <string name="kiosk_pin_changed">暗証番号を変更しました</string>
+    <string name="kiosk_ok">OK</string>
+
+    <string name="kiosk_setup_title">キオスクを有効にする</string>
+    <string name="kiosk_setup_message">この端末を見守りカメラ専用にします。\n\n・ホーム・履歴・通知欄などから抜けられなくなります。\n・解除するには、これから決める暗証番号が必要です。\n・暗証番号を忘れたときの最終手段は、端末の初期化です（録画も消えます）。\n\n4〜8桁の数字を2回入力してください。</string>
+    <string name="kiosk_setup_start">有効にする</string>
+    <string name="kiosk_setup_later">あとで</string>
+    <string name="kiosk_not_owner">この端末はこのアプリが「デバイスオーナー」ではないため、キオスクにできません。README の手順（adb shell dpm set-device-owner）を行ってください。</string>
+    <string name="kiosk_error">一部の設定に失敗しました: %1$s</string>
+    <string name="kiosk_back">戻る</string>
+
+    <string name="kiosk_admin_title">キオスクの管理</string>
+    <string name="kiosk_state_on">キオスク: 有効（ロック中）</string>
+    <string name="kiosk_state_released">キオスク: 一時解除中（あと%1$d分%2$02d秒で戻ります）</string>
+    <string name="kiosk_state_off">キオスク: 無効</string>
+    <string name="kiosk_released_hint">一時解除中です。端末の設定で Google アカウントの追加や Wi-Fi の設定ができます。10分たつか「キオスクに戻る」を押すと元に戻ります。</string>
+    <string name="kiosk_release">一時解除（10分）</string>
+    <string name="kiosk_open_settings">端末の設定を開く</string>
+    <string name="kiosk_relock">キオスクに戻る</string>
+    <string name="kiosk_change_pin">暗証番号を変更</string>
+    <string name="kiosk_disable">キオスクを完全に解除</string>
+    <string name="kiosk_disable_title1">キオスクを完全に解除しますか？</string>
+    <string name="kiosk_disable_msg1">ホーム画面の固定・ロック・制限をすべて外し、このアプリのデバイスオーナー権限を手放します。見守り（録画・配信）はそのまま動きます。もう一度キオスクにするには、adb での設定が必要です。</string>
+    <string name="kiosk_disable_title2">本当に解除しますか？（最終確認）</string>
+    <string name="kiosk_disable_msg2">解除すると、この端末は普通の端末に戻ります。</string>
+    <string name="kiosk_disable_ok">解除する</string>
+    <string name="kiosk_disabled_done">キオスクを解除しました</string>
+</resources>

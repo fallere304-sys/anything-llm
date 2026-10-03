@@ -34,6 +34,44 @@
             android:label="@string/settings"
             android:theme="@android:style/Theme.Material" />
 
+        <!--
+            Kiosk home screen. Disabled until the kiosk is switched on (Kiosk.apply enables it), so that a
+            normal install never appears as a launcher choice.
+        -->
+        <activity
+            android:name=".KioskHomeActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:launchMode="singleTask"
+            android:screenOrientation="landscape"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".KioskAdminActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout"
+            android:screenOrientation="landscape"
+            android:theme="@android:style/Theme.Material" />
+
+        <!-- Device ownership: adb shell dpm set-device-owner com.z4motioncam/.AdminReceiver -->
+        <receiver
+            android:name=".AdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".CameraService"
             android:exported="false" />

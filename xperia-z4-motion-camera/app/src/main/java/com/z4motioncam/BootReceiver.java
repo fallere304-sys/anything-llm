@@ -9,6 +9,12 @@ public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
+        // Kiosk first (no-op unless this app is the device owner): a release never outlives a restart.
+        try {
+            Kiosk.onBoot(context);
+        } catch (RuntimeException ignored) {
+            // monitoring must start regardless
+        }
         if (!AppSettings.load(context).autostart) return;
         // The service first: newer Android versions may refuse to open a screen from here, and
         // monitoring must not depend on it (the service brings the screen up itself later).

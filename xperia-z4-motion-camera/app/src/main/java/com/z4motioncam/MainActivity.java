@@ -52,6 +52,9 @@ public class MainActivity extends Activity {
     private long shownSeq = -1;
     private int tick;
     private Button monitorButton;
+    private View kioskButton;
+    /** The kiosk setup is offered once per app start, not at every return to this screen. */
+    private static boolean kioskOffered;
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
@@ -123,6 +126,13 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, SettingsActivity.class));
             }
         });
+        kioskButton = findViewById(R.id.btn_kiosk);
+        kioskButton.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openKiosk();
+            }
+        });
         monitorButton = (Button) findViewById(R.id.btn_monitor);
         monitorButton.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -185,6 +195,22 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         startDark = intent.getBooleanExtra(EXTRA_START_DARK, false);
+        Kiosk.enterIfNeeded(this); // brought back after a temporary release
+    }
+
+    /** Kiosk on: the switch screen (the home of the kiosk). Kiosk not yet set up: its setup. */
+    private void openKiosk() {
+        startActivity(new Intent(this, Kiosk.enabled(this) ? KioskHomeActivity.class : KioskAdminActivity.class));
+    }
+
+    /** Back must not leave the app while the kiosk is on: it goes to the switch screen instead. */
+    @Override
+    public void onBackPressed() {
+        if (Kiosk.enabled(this)) {
+            openKiosk();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override
@@ -204,6 +230,14 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         hideSystemBars();
+        boolean owner = Kiosk.isDeviceOwner(this);
+        kioskButton.setVisibility(owner ? View.VISIBLE : View.GONE);
+        Kiosk.enterIfNeeded(this);
+        if (owner && !kioskOffered && !Kiosk.enabled(this)) {
+            // This app was made the device owner (adb) but the kiosk is not set up yet: ask for the PIN.
+            kioskOffered = true;
+            startActivity(new Intent(this, KioskAdminActivity.class));
+        }
         if (hasCameraPermission() && service != null) {
             startService(new Intent(this, CameraService.class).setAction(CameraService.ACTION_RELOAD));
         }

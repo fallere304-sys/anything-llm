@@ -64,6 +64,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     private PowerManager.WakeLock screenOn;
     private final KeepFront keepFront = new KeepFront();
     private boolean wasVisible = true;
+    private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
 
     private volatile ThermalPolicy.Level thermal = ThermalPolicy.Level.NORMAL;
@@ -101,13 +102,35 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void run() {
             main.postDelayed(this, FRONT_CHECK_MS);
-            boolean visible = AppUi.visible();
             boolean interactive = power.isInteractive();
+            boolean kiosk = Kiosk.enabled(CameraService.this);
+            if (kiosk && Kiosk.endReleaseIfExpired(CameraService.this)) {
+                // The temporary release ran out while a settings screen may be open: back to the locked screen.
+                uptime.event("キオスクの一時解除が終わりました。キオスクに戻します");
+                keepFront.reset();
+                bringToFront(interactive);
+                kioskSeen = Kiosk.state(CameraService.this);
+                return;
+            }
+            String ks = Kiosk.state(CameraService.this);
+            if (kioskSeen != null && !ks.equals(kioskSeen)) {
+                uptime.event("キオスクの状態が変わりました: " + kioskLabel(ks));
+            }
+            kioskSeen = ks;
+            boolean visible = AppUi.visible();
             if (wasVisible && !visible) {
                 uptime.event(interactive ? "アプリが背面に回りました（ほかのアプリやホーム画面が前面に）" : "画面が消えました");
             }
             wasVisible = visible;
             if (!settings.keepFront) return;
+            // Locked kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
+            // Temporarily released: leave everything alone until the release ends (settings may be open).
+            KioskPolicy.KeepFrontMode mode = KioskPolicy.keepFrontMode(kiosk, Kiosk.STATE_RELEASED.equals(ks));
+            if (mode == KioskPolicy.KeepFrontMode.SUSPENDED
+                    || (mode == KioskPolicy.KeepFrontMode.SCREEN_OFF_ONLY && interactive)) {
+                keepFront.reset();
+                return;
+            }
             switch (keepFront.check(SystemClock.elapsedRealtime(), visible, interactive)) {
                 case RELAUNCH:
                     bringToFront(interactive);
@@ -121,6 +144,10 @@ public class CameraService extends Service implements HttpServer.Backend {
             }
         }
     };
+
+    private static String kioskLabel(String state) {
+        return Kiosk.STATE_ON.equals(state) ? "有効" : Kiosk.STATE_RELEASED.equals(state) ? "一時解除中" : "無効";
+    }
 
     @SuppressWarnings("deprecation") // SCREEN_DIM_WAKE_LOCK: the only way for a service to wake the screen.
     private void bringToFront(boolean interactive) {
@@ -177,6 +204,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     public void onCreate() {
         super.onCreate();
         startForeground(NOTIFICATION_ID, buildNotification());
+        Kiosk.sync(this); // drops a stale kiosk home screen if device ownership was removed from outside
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         power = pm;
@@ -458,6 +486,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         RemoteAccess r = remote;
         String rl = r == null ? null : r.statusLine();
         if (rl != null) sb.append('\n').append(rl);
+        if (Kiosk.isDeviceOwner(this)) sb.append("\nキオスク: ").append(kioskLabel(Kiosk.state(this)));
         if (settings.keepFront && overlayPermissionMissing()) {
             sb.append("\n自動で前面に戻すには「他のアプリの上に重ねて表示」を許可してください");
         }
@@ -481,11 +510,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         return String.format(Locale.US,
                 "{\"state\":\"%s\",\"motion\":%.4f,\"lastMotion\":%d,\"tempC\":%.1f,\"battery\":%d,\"power\":%s,"
                         + "\"charging\":%b,\"thermal\":\"%s\",\"freeBytes\":%d,\"storageFull\":%b,"
-                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"remote\":%s}",
+                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"kiosk\":\"%s\",\"remote\":%s}",
                 state, p == null ? 0f : p.motionRatio(), p == null ? 0L : p.lastMotionWallMs(),
                 Float.isNaN(batteryTempC) ? 0f : batteryTempC, batteryPct, HttpServer.jsonString(powerState), charging, thermal,
                 store.usableBytes(), p != null && p.storageFull(), settings.rotation, hub.clients(),
-                err == null ? "null" : HttpServer.jsonString(err), monitoring,
+                err == null ? "null" : HttpServer.jsonString(err), monitoring, Kiosk.state(this),
                 remote == null ? "null" : remote.statusJson());
     }
 

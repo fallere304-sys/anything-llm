@@ -28,6 +28,12 @@ public class SettingsActivity extends Activity {
         super.onStop();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        Kiosk.enterIfNeeded(this);
+    }
+
     public static class Prefs extends PreferenceFragment {
         @Override
         public void onCreate(Bundle savedInstanceState) {

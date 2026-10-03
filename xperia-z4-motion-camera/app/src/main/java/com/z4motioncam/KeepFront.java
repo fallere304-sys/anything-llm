@@ -21,6 +21,11 @@ final class KeepFront {
     private long hiddenSince = -1;
     private long pausedUntil = -1;
 
+    /** Forgets that the app was hidden (the kiosk is locked or released, so there is nothing to bring back). */
+    void reset() {
+        hiddenSince = -1;
+    }
+
     /**
      * @param now         monotonic time
      * @param visible     one of the app's screens is on display
