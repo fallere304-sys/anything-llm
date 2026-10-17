@@ -9,23 +9,35 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.os.Build;
+import android.provider.Settings;
 import android.util.Log;
 
 /**
- * Kiosk mode (a dedicated device): lock task mode, a fixed home screen and a few user restrictions.
- * It is only active while this app is the device owner AND a PIN was set; otherwise nothing here
- * changes how the app behaves. The state lives in its own preferences file, which no web endpoint
- * can reach (the LAN and remote settings API only touches the keys listed in {@link SettingsSpec}).
+ * Kiosk mode (a dedicated device), in two forms:
+ * <ul>
+ * <li><b>Full</b>: this app is the device owner (set once with adb). Lock task mode without a prompt, a fixed
+ * home screen, user restrictions, and (Android 6+) no status bar / keyguard.</li>
+ * <li><b>Simple</b>: no PC, no device ownership. The app is chosen as the home app and asks for screen pinning
+ * (the system asks the user to confirm). Nothing is restricted and the pinning can be left with a system
+ * gesture; the PIN only protects the management screen of this app.</li>
+ * </ul>
+ * Both need a PIN. Without either, nothing here changes how the app behaves. The state lives in its own
+ * preferences file, which no web endpoint can reach (the LAN and remote settings API only touches the keys
+ * listed in {@link SettingsSpec}).
  */
 final class Kiosk {
     private static final String TAG = "Kiosk";
     private static final String PREFS = "kiosk";
     private static final String K_ENABLED = "enabled";
+    /** "simple" or "full". Missing = full: a kiosk set up by 1.12 has no such key. */
+    private static final String K_MODE = "mode";
     private static final String K_PIN = "pin";
     private static final String K_FAIL = "fail";
     private static final String K_LOCKED_UNTIL = "locked_until";
     private static final String K_RELEASED_UNTIL = "released_until";
+    private static final String K_LAST_PIN_REQUEST = "last_pin_request";
 
     static final String STATE_OFF = "off";
     static final String STATE_ON = "on";
@@ -68,9 +80,30 @@ final class Kiosk {
         return d != null && d.isDeviceOwnerApp(c.getPackageName());
     }
 
-    /** Device owner and PIN set: the kiosk is on (locked, or temporarily released). */
+    private static boolean simpleSaved(Context c) {
+        SharedPreferences p = prefs(c);
+        return p.getBoolean(K_ENABLED, false) && "simple".equals(p.getString(K_MODE, "full"));
+    }
+
+    /** Full kiosk: device owner and PIN set. (A full kiosk whose ownership was removed from outside counts as off.) */
+    static boolean fullEnabled(Context c) {
+        SharedPreferences p = prefs(c);
+        return p.getBoolean(K_ENABLED, false) && !"simple".equals(p.getString(K_MODE, "full")) && isDeviceOwner(c);
+    }
+
+    /** Simple kiosk: PIN set, whether or not the app is the device owner. */
+    static boolean simpleEnabled(Context c) {
+        return simpleSaved(c);
+    }
+
+    /** The kiosk is on in either form (locked, or temporarily released). */
     static boolean enabled(Context c) {
-        return isDeviceOwner(c) && prefs(c).getBoolean(K_ENABLED, false);
+        return fullEnabled(c) || simpleEnabled(c);
+    }
+
+    /** "full", "simple" or "none". */
+    static String mode(Context c) {
+        return fullEnabled(c) ? "full" : simpleEnabled(c) ? "simple" : "none";
     }
 
     private static KioskRelease release(Context c) {
@@ -114,16 +147,47 @@ final class Kiosk {
 
     // ---- switching on ----
 
-    /** Sets the PIN and switches the kiosk on. Returns null, or a short description of what failed. */
+    /** Sets the PIN and switches the full kiosk on. Returns null, or a short description of what failed. */
     static String enable(Context c, String pin) {
         if (!isDeviceOwner(c)) return "device owner required";
-        prefs(c).edit().putString(K_PIN, KioskPin.hash(pin)).putBoolean(K_ENABLED, true)
-                .putInt(K_FAIL, 0).putLong(K_LOCKED_UNTIL, 0).putLong(K_RELEASED_UNTIL, 0).commit();
+        prefs(c).edit().putString(K_PIN, KioskPin.hash(pin)).putBoolean(K_ENABLED, true).putString(K_MODE, "full")
+                .putInt(K_FAIL, 0).putLong(K_LOCKED_UNTIL, 0).putLong(K_RELEASED_UNTIL, 0)
+                .putLong(K_LAST_PIN_REQUEST, 0).commit();
         return apply(c);
     }
 
+    /** Sets the PIN and switches the simple kiosk on (no device ownership needed). */
+    static String enableSimple(Context c, String pin) {
+        // The first pinning is left to the button on the management screen (the device settings come first):
+        // the automatic request waits one period from now.
+        prefs(c).edit().putString(K_PIN, KioskPin.hash(pin)).putBoolean(K_ENABLED, true).putString(K_MODE, "simple")
+                .putInt(K_FAIL, 0).putLong(K_LOCKED_UNTIL, 0).putLong(K_RELEASED_UNTIL, 0)
+                .putLong(K_LAST_PIN_REQUEST, System.currentTimeMillis()).commit();
+        return applySimple(c);
+    }
+
+    /** A simple kiosk on a device that has since become the device owner: switch to the full kiosk (same PIN). */
+    static String upgradeToFull(Context c) {
+        if (!isDeviceOwner(c)) return "device owner required";
+        prefs(c).edit().putBoolean(K_ENABLED, true).putString(K_MODE, "full").putLong(K_RELEASED_UNTIL, 0).commit();
+        return apply(c);
+    }
+
+    private static String applySimple(Context c) {
+        try {
+            // The home screen is declared disabled in the manifest so that a normal install does not show up
+            // as a launcher choice; it is switched on only here (no special rights are needed for the own component).
+            c.getPackageManager().setComponentEnabledSetting(home(c),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
+            return null;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "home-enable failed", e);
+            return "home-enable";
+        }
+    }
+
     /**
-     * Applies the kiosk settings (safe to repeat). Each step is tried on its own so that one
+     * Applies the full kiosk settings (safe to repeat). Each step is tried on its own so that one
      * refusal does not leave the rest undone. Returns null, or the names of the steps that failed.
      */
     static String apply(Context c) {
@@ -132,14 +196,8 @@ final class Kiosk {
         ComponentName a = admin(c);
         KioskPolicy plan = KioskPolicy.forApi(Build.VERSION.SDK_INT);
         StringBuilder failed = new StringBuilder();
-        try {
-            // The home screen is declared disabled in the manifest so that a normal install does not
-            // show up as a launcher choice; it is switched on only here.
-            c.getPackageManager().setComponentEnabledSetting(home(c),
-                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-        } catch (RuntimeException e) {
-            fail(failed, "home-enable", e);
-        }
+        String homeError = applySimple(c);
+        if (homeError != null) failed.append(homeError);
         if (plan.lockTask) {
             try {
                 d.setLockTaskPackages(a, new String[] {c.getPackageName()});
@@ -166,8 +224,9 @@ final class Kiosk {
         return failed.length() == 0 ? null : failed.toString();
     }
 
-    /** Status bar and keyguard switches exist from API 23 only (Android 5 relies on lock task mode). */
+    /** Status bar and keyguard switches exist from API 23 only, and only for the device owner. */
     private static void setBars(Context c, boolean disabled, StringBuilder failed) {
+        if (!isDeviceOwner(c)) return;
         KioskPolicy plan = KioskPolicy.forApi(Build.VERSION.SDK_INT);
         DevicePolicyManager d = dpm(c);
         ComponentName a = admin(c);
@@ -193,21 +252,70 @@ final class Kiosk {
         failed.append(step);
     }
 
+    // ---- simple kiosk: what is still to be set on the device ----
+
+    /** The device's "screen pinning" switch (Settings > Security), or null if it cannot be read. */
+    static Boolean screenPinningSetting(Context c) {
+        try {
+            return Settings.System.getInt(c.getContentResolver(), "lock_to_app_enabled") != 0;
+        } catch (Settings.SettingNotFoundException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** This app is the default home app (what the home button and a restart open). */
+    static boolean homeIsThisApp(Context c) {
+        try {
+            Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+            ResolveInfo r = c.getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            return r != null && r.activityInfo != null && c.getPackageName().equals(r.activityInfo.packageName);
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static SimpleKiosk.Readiness simpleReadiness(Context c) {
+        return SimpleKiosk.readiness(screenPinningSetting(c), homeIsThisApp(c));
+    }
+
     // ---- lock task ----
 
     @SuppressWarnings("deprecation")
-    private static boolean inLockTask(Context c) {
+    static boolean pinned(Context c) {
         ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         if (am == null) return false;
         if (Build.VERSION.SDK_INT >= 23) return am.getLockTaskModeState() != ActivityManager.LOCK_TASK_MODE_NONE;
         return am.isInLockTaskMode();
     }
 
-    /** Called by every screen of the app when it comes to the front: enters lock task mode when the kiosk is on. */
+    /**
+     * Called by every screen of the app when it comes to the front: enters lock task mode when the kiosk is on.
+     * The full kiosk is whitelisted, so this is silent. The simple kiosk makes the system ask the user to
+     * confirm, so it only asks now and then (see {@link SimpleKiosk#shouldPrompt}).
+     */
     static void enterIfNeeded(Activity a) {
         endReleaseIfExpired(a);
         if (!enabled(a) || released(a) || !KioskPolicy.forApi(Build.VERSION.SDK_INT).lockTask) return;
-        if (inLockTask(a)) return;
+        if (pinned(a)) return;
+        if (fullEnabled(a)) {
+            startPin(a);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (SimpleKiosk.shouldPrompt(now, prefs(a).getLong(K_LAST_PIN_REQUEST, 0), false, false)) {
+            prefs(a).edit().putLong(K_LAST_PIN_REQUEST, now).commit();
+            startPin(a);
+        }
+    }
+
+    /** Asks for the pinning now (the button of the simple kiosk). */
+    static void requestPin(Activity a) {
+        if (!enabled(a) || released(a)) return;
+        prefs(a).edit().putLong(K_LAST_PIN_REQUEST, System.currentTimeMillis()).commit();
+        if (!pinned(a)) startPin(a);
+    }
+
+    private static void startPin(Activity a) {
         try {
             a.startLockTask();
         } catch (RuntimeException e) {
@@ -233,7 +341,8 @@ final class Kiosk {
 
     /** Ends a release now (the caller then brings a screen to the front, which locks again). */
     static void endRelease(Context c) {
-        prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).commit();
+        // The simple kiosk asks to pin again right away after a release.
+        prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).putLong(K_LAST_PIN_REQUEST, 0).commit();
         if (enabled(c)) setBars(c, true, new StringBuilder());
     }
 
@@ -247,10 +356,11 @@ final class Kiosk {
     // ---- switching off ----
 
     /**
-     * Removes every kiosk setting, leaves lock task mode and gives up device ownership. Returns null,
-     * or a short description of what failed (ownership is then still held and the kiosk can be set up again).
+     * Removes every kiosk setting and leaves lock task mode. The full kiosk also gives up device ownership.
+     * Returns null, or a short description of what failed (ownership is then still held and the kiosk can be set up again).
      */
     static String disableCompletely(Activity a) {
+        if (simpleEnabled(a)) return disableSimple(a);
         if (!isDeviceOwner(a)) return null;
         DevicePolicyManager d = dpm(a);
         ComponentName c = admin(a);
@@ -293,22 +403,48 @@ final class Kiosk {
         return failed.length() == 0 ? null : failed.toString();
     }
 
+    @SuppressWarnings("deprecation")
+    private static String disableSimple(Activity a) {
+        StringBuilder failed = new StringBuilder();
+        prefs(a).edit().clear().commit();
+        try {
+            a.stopLockTask();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "stopLockTask failed", e);
+        }
+        try {
+            // Forget "always use this app as home" if the user chose it; then switch the home screen off, which
+            // also removes it from the launcher choices.
+            a.getPackageManager().clearPackagePreferredActivities(a.getPackageName());
+        } catch (RuntimeException e) {
+            Log.w(TAG, "clear preferred failed", e);
+        }
+        try {
+            a.getPackageManager().setComponentEnabledSetting(home(a),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
+        } catch (RuntimeException e) {
+            fail(failed, "home-disable", e);
+        }
+        return failed.length() == 0 ? null : failed.toString();
+    }
+
     // ---- lifecycle ----
 
-    /** At boot: a release never outlives a restart; the kiosk settings are applied again. */
+    /** At boot: a release never outlives a restart; the full kiosk settings are applied again. */
     static void onBoot(Context c) {
         sync(c);
         if (!enabled(c)) return;
-        prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).commit();
-        apply(c);
+        prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).putLong(K_LAST_PIN_REQUEST, 0).commit();
+        if (fullEnabled(c)) apply(c);
+        else applySimple(c);
     }
 
     /**
-     * If ownership was removed from outside (adb, a reset of the policy), the home screen must not
-     * stay selectable: put the app back to its normal, kiosk-less state.
+     * If ownership was removed from outside (adb, a reset of the policy), the full kiosk is gone: put the
+     * app back to its normal, kiosk-less state. A simple kiosk does not depend on ownership and stays.
      */
     static void sync(Context c) {
-        if (isDeviceOwner(c)) return;
+        if (isDeviceOwner(c) || simpleSaved(c)) return;
         try {
             PackageManager pm = c.getPackageManager();
             if (pm.getComponentEnabledSetting(home(c)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {

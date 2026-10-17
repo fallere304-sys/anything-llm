@@ -231,7 +231,6 @@ public class MainActivity extends Activity {
         resumed = true;
         hideSystemBars();
         boolean owner = Kiosk.isDeviceOwner(this);
-        kioskButton.setVisibility(owner ? View.VISIBLE : View.GONE);
         Kiosk.enterIfNeeded(this);
         if (owner && !kioskOffered && !Kiosk.enabled(this)) {
             // This app was made the device owner (adb) but the kiosk is not set up yet: ask for the PIN.

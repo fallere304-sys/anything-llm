@@ -123,9 +123,11 @@ public class CameraService extends Service implements HttpServer.Backend {
             }
             wasVisible = visible;
             if (!settings.keepFront) return;
-            // Locked kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
+            // Pinned kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
+            // Kiosk on but not pinned (a simple kiosk left by the system gesture): the normal check applies.
             // Temporarily released: leave everything alone until the release ends (settings may be open).
-            KioskPolicy.KeepFrontMode mode = KioskPolicy.keepFrontMode(kiosk, Kiosk.STATE_RELEASED.equals(ks));
+            KioskPolicy.KeepFrontMode mode = KioskPolicy.keepFrontMode(kiosk, Kiosk.STATE_RELEASED.equals(ks),
+                    kiosk && Kiosk.pinned(CameraService.this));
             if (mode == KioskPolicy.KeepFrontMode.SUSPENDED
                     || (mode == KioskPolicy.KeepFrontMode.SCREEN_OFF_ONLY && interactive)) {
                 keepFront.reset();
@@ -486,7 +488,10 @@ public class CameraService extends Service implements HttpServer.Backend {
         RemoteAccess r = remote;
         String rl = r == null ? null : r.statusLine();
         if (rl != null) sb.append('\n').append(rl);
-        if (Kiosk.isDeviceOwner(this)) sb.append("\nキオスク: ").append(kioskLabel(Kiosk.state(this)));
+        if (Kiosk.enabled(this) || Kiosk.isDeviceOwner(this)) {
+            sb.append("\nキオスク: ").append(kioskLabel(Kiosk.state(this)));
+            if (Kiosk.simpleEnabled(this)) sb.append("（簡易）").append(Kiosk.pinned(this) ? "・固定中" : "・未固定");
+        }
         if (settings.keepFront && overlayPermissionMissing()) {
             sb.append("\n自動で前面に戻すには「他のアプリの上に重ねて表示」を許可してください");
         }
@@ -510,11 +515,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         return String.format(Locale.US,
                 "{\"state\":\"%s\",\"motion\":%.4f,\"lastMotion\":%d,\"tempC\":%.1f,\"battery\":%d,\"power\":%s,"
                         + "\"charging\":%b,\"thermal\":\"%s\",\"freeBytes\":%d,\"storageFull\":%b,"
-                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"kiosk\":\"%s\",\"remote\":%s}",
+                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"kiosk\":\"%s\",\"kioskMode\":\"%s\",\"remote\":%s}",
                 state, p == null ? 0f : p.motionRatio(), p == null ? 0L : p.lastMotionWallMs(),
                 Float.isNaN(batteryTempC) ? 0f : batteryTempC, batteryPct, HttpServer.jsonString(powerState), charging, thermal,
                 store.usableBytes(), p != null && p.storageFull(), settings.rotation, hub.clients(),
-                err == null ? "null" : HttpServer.jsonString(err), monitoring, Kiosk.state(this),
+                err == null ? "null" : HttpServer.jsonString(err), monitoring, Kiosk.state(this), Kiosk.mode(this),
                 remote == null ? "null" : remote.statusJson());
     }
 

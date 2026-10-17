@@ -40,4 +40,25 @@
     <string name="kiosk_disable_msg2">解除すると、この端末は普通の端末に戻ります。</string>
     <string name="kiosk_disable_ok">解除する</string>
     <string name="kiosk_disabled_done">キオスクを解除しました</string>
+
+    <!-- Simple kiosk (no PC, no device owner) -->
+    <string name="kiosk_simple_setup_title">簡易キオスクを有効にする</string>
+    <string name="kiosk_simple_setup_message">パソコンなしで、この端末を見守りカメラ専用に近づけます。\n\n・このアプリを「ホーム画面」にして、ホームボタンでもここに戻るようにします。\n・「画面の固定」で、ほかのアプリや通知欄を開きにくくします（固定するたびに、Android が確認の画面を出します）。\n・暗証番号は、このアプリの管理画面（解除・設定の変更）を守ります。\n\n【できないこと】Android の仕様で、固定は「%1$s」で外せます。アプリの追加の禁止などの制限もかけられません。確実に抜けられなくするには、パソコンを使う完全版（README を参照）にしてください。\n\n4〜8桁の数字を2回入力してください。</string>
+    <string name="kiosk_simple_start">有効にする（簡易）</string>
+    <string name="kiosk_state_simple_pinned">簡易キオスク: 有効（固定中）</string>
+    <string name="kiosk_state_simple_unpinned">簡易キオスク: 有効（まだ固定されていません）</string>
+    <string name="kiosk_prepare_title">簡易キオスクに必要な設定</string>
+    <string name="kiosk_prepare_pinning_on">✓ 画面の固定: 端末の設定でオンです</string>
+    <string name="kiosk_prepare_pinning_off">✗ 画面の固定: 端末の設定でオフです。「設定 > セキュリティ > 画面の固定（ピン留め）」をオンにしてください</string>
+    <string name="kiosk_prepare_pinning_unknown">？ 画面の固定: 設定を確認できません。下の「画面を固定する」で試してください</string>
+    <string name="kiosk_prepare_home_on">✓ ホーム画面: このアプリです</string>
+    <string name="kiosk_prepare_home_off">✗ ホーム画面: ほかのアプリです。ホームボタンで抜けられます。「ホーム画面アプリを選ぶ」で、このアプリを「常に」使う設定にしてください</string>
+    <string name="kiosk_open_pin_settings">画面の固定の設定を開く</string>
+    <string name="kiosk_open_home_settings">ホーム画面アプリを選ぶ</string>
+    <string name="kiosk_pin_now">画面を固定する</string>
+    <string name="kiosk_pin_hint_after">固定すると、Android の確認画面が出ます。「開始」などを押してください。</string>
+    <string name="kiosk_upgrade_full">完全版に切り替える（デバイスオーナー）</string>
+    <string name="kiosk_disable_simple">簡易キオスクを解除</string>
+    <string name="kiosk_disable_simple_msg1">ホーム画面の指定と画面の固定をやめて、簡易キオスクを解除します。録画と設定は消えません。</string>
+    <string name="kiosk_disable_simple_msg2">解除すると、ホームボタンは元のホーム画面に戻ります。</string>
 </resources>

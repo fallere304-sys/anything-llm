@@ -743,7 +743,8 @@
       if (s.lastMotion) txt += '  最終検知 ' + new Date(s.lastMotion).toLocaleTimeString();
       if (s.error) txt += '  ⚠ ' + s.error;
       // Display only: the kiosk can be switched only on the device itself (PIN), never from here.
-      if (s.kiosk) txt += '  キオスク: ' + (s.kiosk === 'on' ? '有効' : s.kiosk === 'released' ? '一時解除中' : '無効');
+      if (s.kiosk) txt += '  キオスク: ' + (s.kiosk === 'on' ? '有効' : s.kiosk === 'released' ? '一時解除中' : '無効')
+        + (s.kiosk !== 'off' && s.kioskMode === 'simple' ? '（簡易）' : '');
       stateEl.textContent = txt;
       stateEl.className = s.state === 'recording' ? 'rec' : (s.state === 'paused' ? 'off' : '');
       if (typeof s.monitoring === 'boolean') showMonitoring(s.monitoring);

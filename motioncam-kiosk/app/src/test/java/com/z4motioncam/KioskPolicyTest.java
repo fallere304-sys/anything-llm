@@ -52,19 +52,27 @@ public class KioskPolicyTest {
 
     @Test
     public void keepFrontIsUntouchedWithoutTheKiosk() {
-        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(false, false));
-        // A stale "released" flag means nothing when the kiosk is off.
-        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(false, true));
+        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(false, false, false));
+        // A stale "released" or "pinned" state means nothing when the kiosk is off.
+        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(false, true, false));
+        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(false, false, true));
     }
 
     @Test
-    public void lockedKioskOnlyReactsToTheScreenSleeping() {
-        assertEquals(KioskPolicy.KeepFrontMode.SCREEN_OFF_ONLY, KioskPolicy.keepFrontMode(true, false));
+    public void pinnedKioskOnlyReactsToTheScreenSleeping() {
+        assertEquals(KioskPolicy.KeepFrontMode.SCREEN_OFF_ONLY, KioskPolicy.keepFrontMode(true, false, true));
+    }
+
+    @Test
+    public void kioskThatIsNotPinnedKeepsTheNormalBringToFront() {
+        // A simple kiosk left by the system gesture, or not confirmed yet: other apps can cover the app.
+        assertEquals(KioskPolicy.KeepFrontMode.NORMAL, KioskPolicy.keepFrontMode(true, false, false));
     }
 
     @Test
     public void releasedKioskLeavesTheFrontAlone() {
-        assertEquals(KioskPolicy.KeepFrontMode.SUSPENDED, KioskPolicy.keepFrontMode(true, true));
+        assertEquals(KioskPolicy.KeepFrontMode.SUSPENDED, KioskPolicy.keepFrontMode(true, true, false));
+        assertEquals(KioskPolicy.KeepFrontMode.SUSPENDED, KioskPolicy.keepFrontMode(true, true, true));
     }
 
     @Test

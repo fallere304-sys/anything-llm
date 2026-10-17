@@ -47,8 +47,14 @@ final class KioskPolicy {
         SUSPENDED
     }
 
-    static KeepFrontMode keepFrontMode(boolean kioskEnabled, boolean released) {
+    /**
+     * @param pinned the app is in lock task mode now. When the kiosk is on but the screen is not pinned
+     *               (a simple kiosk that the user left by the system gesture, or one not yet confirmed), other apps
+     *               can cover the app, so the normal bring-to-front applies.
+     */
+    static KeepFrontMode keepFrontMode(boolean kioskEnabled, boolean released, boolean pinned) {
         if (!kioskEnabled) return KeepFrontMode.NORMAL;
-        return released ? KeepFrontMode.SUSPENDED : KeepFrontMode.SCREEN_OFF_ONLY;
+        if (released) return KeepFrontMode.SUSPENDED;
+        return pinned ? KeepFrontMode.SCREEN_OFF_ONLY : KeepFrontMode.NORMAL;
     }
 }
