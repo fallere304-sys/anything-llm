@@ -34,6 +34,8 @@ import android.widget.Toast;
 public class MainActivity extends Activity {
     /** Opened by the service or at boot: start with the screen already dark (a sleeping nursery). */
     static final String EXTRA_START_DARK = "start_dark";
+    /** Sent by the service before an update is installed: a simple kiosk leaves its pinning so that the installer can open. */
+    static final String EXTRA_UNPIN = "unpin_for_update";
     private static final int REQ_CAMERA = 1;
     /** The overlay-permission explanation is shown once per app start, not at every return. */
     private static boolean overlayAsked;
@@ -204,6 +206,10 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         startDark = intent.getBooleanExtra(EXTRA_START_DARK, false);
+        if (intent.getBooleanExtra(EXTRA_UNPIN, false)) {
+            intent.removeExtra(EXTRA_UNPIN);
+            Kiosk.unpinForUpdate(this);
+        }
         Kiosk.enterIfNeeded(this); // brought back after a temporary release
     }
 

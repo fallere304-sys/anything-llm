@@ -116,6 +116,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void run() {
             main.postDelayed(this, FRONT_CHECK_MS);
             boolean interactive = power.isInteractive();
+            if (Kiosk.endUpdateWindowIfDue(CameraService.this, false)) {
+                // The room made for the installer ran out (the update was not installed): close the kiosk again.
+                uptime.event("更新の導入の待ち時間が終わったので、キオスクを閉じました");
+                keepFront.reset();
+                if (Kiosk.simpleEnabled(CameraService.this)) bringToFront(interactive); // asks to pin again
+            }
             boolean kiosk = Kiosk.enabled(CameraService.this);
             if (kiosk && Kiosk.endReleaseIfExpired(CameraService.this)) {
                 // The temporary release ran out while a settings screen may be open: back to the locked screen.
@@ -139,7 +145,9 @@ public class CameraService extends Service implements HttpServer.Backend {
             // Pinned kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
             // Kiosk on but not pinned (a simple kiosk left by the system gesture): the normal check applies.
             // Temporarily released: leave everything alone until the release ends (settings may be open).
-            KioskPolicy.KeepFrontMode mode = KioskPolicy.keepFrontMode(kiosk, Kiosk.STATE_RELEASED.equals(ks),
+            // (While an update is being installed the installer must stay in front, so that counts as released.)
+            KioskPolicy.KeepFrontMode mode = KioskPolicy.keepFrontMode(kiosk,
+                    Kiosk.STATE_RELEASED.equals(ks) || Kiosk.updateWindowActive(CameraService.this),
                     kiosk && Kiosk.pinned(CameraService.this));
             if (mode == KioskPolicy.KeepFrontMode.SUSPENDED
                     || (mode == KioskPolicy.KeepFrontMode.SCREEN_OFF_ONLY && interactive)) {
@@ -217,6 +225,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
 
         @Override
+        public void prepareInstall() {
+            // The full kiosk: the installer must be allowed to open and "unknown sources" must not be refused.
+            if (Kiosk.fullEnabled(CameraService.this)) Kiosk.beginUpdate(CameraService.this);
+        }
+
+        @Override
         public void launchInstaller(final Intent intent) {
             main.post(new Runnable() {
                 @Override
@@ -224,13 +238,35 @@ public class CameraService extends Service implements HttpServer.Backend {
                     updatingUntilMs = SystemClock.elapsedRealtime() + UPDATE_HOLD_MS;
                     applyPolicy(); // stops the camera and closes the recording before the installer takes over
                     if (!power.isInteractive()) screenOn.acquire(10_000L);
-                    try {
-                        startActivity(intent);
-                    } catch (RuntimeException e) {
-                        Log.w(TAG, "cannot open the installer", e);
-                        uptime.event("導入画面を開けませんでした: " + e.getClass().getSimpleName());
-                        updatingUntilMs = 0;
-                        applyPolicy();
+                    final Runnable open = new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                startActivity(intent);
+                            } catch (RuntimeException e) {
+                                Log.w(TAG, "cannot open the installer", e);
+                                uptime.event("導入画面を開けませんでした: " + e.getClass().getSimpleName());
+                                updatingUntilMs = 0;
+                                applyPolicy();
+                            }
+                        }
+                    };
+                    KioskUpdateGate.Step step = Kiosk.beginUpdate(CameraService.this);
+                    if (step == KioskUpdateGate.Step.UNPIN_FIRST) {
+                        // A simple kiosk: another app cannot open from a pinned screen. A screen of this app leaves
+                        // the pinning first, then the installer follows.
+                        uptime.event("簡易キオスクの固定を、更新の導入の間だけ外します");
+                        try {
+                            startActivity(new Intent(CameraService.this, MainActivity.class)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    .putExtra(MainActivity.EXTRA_UNPIN, true));
+                        } catch (RuntimeException e) {
+                            Log.w(TAG, "cannot ask the screen to unpin", e);
+                        }
+                        main.postDelayed(open, 1_500L);
+                    } else {
+                        if (step == KioskUpdateGate.Step.WIDEN) uptime.event("キオスクを、更新の導入の間だけ開けます（最長 15 分）");
+                        open.run();
                     }
                 }
             });

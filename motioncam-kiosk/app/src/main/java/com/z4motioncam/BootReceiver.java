@@ -22,6 +22,12 @@ public class BootReceiver extends BroadcastReceiver {
             }
         }
         if (replaced) {
+            // The update is in: close the room the kiosk made for the installer (allow-list, restriction).
+            try {
+                Kiosk.endUpdate(context);
+            } catch (RuntimeException ignored) {
+                // monitoring must restart regardless
+            }
             // An update installed from this app: the install killed the service, so start it again
             // (whatever the autostart setting says, monitoring was running a moment ago).
             SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(context);

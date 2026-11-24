@@ -2,7 +2,7 @@
 # Writes release/update.json for an APK that was already built and signed (this script builds and
 # signs nothing). The app reads this file, compares versionCode, downloads the APK next to it and
 # checks its SHA-256 and signature before offering the install.
-# Usage: ./make-update-manifest.sh release/motioncam-kiosk-1.14.apk 12 1.12 ["release notes"]
+# Usage: ./make-update-manifest.sh release/motioncam-kiosk-1.13.apk 12 1.12 ["release notes"]
 #   (the versionCode / versionName must be the ones the APK was built with: VERSION_CODE / VERSION_NAME)
 # Publish update.json and the APK in the same folder over https. For a second channel, send the printed
 # SHA-256 to the phone's owner separately; they can paste it into the app's "期待する APK の SHA-256".

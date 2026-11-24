@@ -11,7 +11,7 @@ import java.util.Locale;
 /**
  * The small JSON published next to the APK:
  * <pre>{"package":"com.z4motioncam","versionCode":12,"versionName":"1.12",
- *  "apk":"motioncam-kiosk-1.14.apk","sha256":"&lt;64 hex&gt;","size":123456,"notes":"..."}</pre>
+ *  "apk":"motioncam-kiosk-1.13.apk","sha256":"&lt;64 hex&gt;","size":123456,"notes":"..."}</pre>
  * "apk" may be relative to the JSON's own URL. Everything is validated; nothing here is trusted
  * beyond "this is what the publisher says": the APK is still checked against its SHA-256 and, the
  * part that matters most, against the installed app's signing certificate.

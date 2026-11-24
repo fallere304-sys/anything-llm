@@ -38,6 +38,11 @@ final class Kiosk {
     private static final String K_LOCKED_UNTIL = "locked_until";
     private static final String K_RELEASED_UNTIL = "released_until";
     private static final String K_LAST_PIN_REQUEST = "last_pin_request";
+    /** While an update is being installed (see {@link KioskUpdateGate}). */
+    private static final String K_UPDATE_UNTIL = "update_until";
+    private static final String K_UPDATE_STARTED = "update_started";
+    /** "unknown sources" was "0" before the update window turned it on (Android 7.1 and older), else absent. */
+    private static final String K_PREV_UNKNOWN_SOURCES = "prev_unknown_sources";
 
     static final String STATE_OFF = "off";
     static final String STATE_ON = "on";
@@ -295,8 +300,11 @@ final class Kiosk {
      */
     static void enterIfNeeded(Activity a) {
         endReleaseIfExpired(a);
+        endUpdateWindowIfDue(a, true);
         if (!enabled(a) || released(a) || !KioskPolicy.forApi(Build.VERSION.SDK_INT).lockTask) return;
         if (pinned(a)) return;
+        // A simple kiosk was unpinned so that the installer could open: do not pin again before it is done.
+        if (simpleEnabled(a) && updateWindowActive(a)) return;
         if (fullEnabled(a)) {
             startPin(a);
             return;
@@ -351,6 +359,116 @@ final class Kiosk {
         if (!enabled(c) || !release(c).expired(System.currentTimeMillis())) return false;
         endRelease(c);
         return true;
+    }
+
+    // ---- installing an update from this app ----
+
+    static boolean updateWindowActive(Context c) {
+        return KioskUpdateGate.active(System.currentTimeMillis(), prefs(c).getLong(K_UPDATE_UNTIL, 0));
+    }
+
+    /**
+     * Called just before the system installer is opened for an update. Returns what the caller must do:
+     * {@link KioskUpdateGate.Step#UNPIN_FIRST} means "have a screen of this app call {@link #unpinForUpdate}
+     * and open the installer a moment later". For the full kiosk everything is done here (allow-list,
+     * restriction); it is undone by {@link #endUpdate} (new version started, time out, or the installer was dismissed).
+     */
+    static KioskUpdateGate.Step beginUpdate(Context c) {
+        KioskUpdateGate.Step s = KioskUpdateGate.stepFor(fullEnabled(c), simpleEnabled(c), pinned(c));
+        if (s == KioskUpdateGate.Step.NONE) return s;
+        long now = System.currentTimeMillis();
+        prefs(c).edit().putLong(K_UPDATE_UNTIL, now + KioskUpdateGate.WINDOW_MS).putLong(K_UPDATE_STARTED, now).commit();
+        if (s == KioskUpdateGate.Step.WIDEN) widenForUpdate(c);
+        return s;
+    }
+
+    private static void widenForUpdate(Context c) {
+        DevicePolicyManager d = dpm(c);
+        ComponentName a = admin(c);
+        try {
+            java.util.List<String> installers = new java.util.ArrayList<>();
+            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(
+                    android.net.Uri.parse("content://" + c.getPackageName() + ".update/x.apk"),
+                    "application/vnd.android.package-archive");
+            for (ResolveInfo r : c.getPackageManager().queryIntentActivities(i, 0)) {
+                if (r.activityInfo != null) installers.add(r.activityInfo.packageName);
+            }
+            d.setLockTaskPackages(a, KioskUpdateGate.allowList(c.getPackageName(), installers).toArray(new String[0]));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "allow-list for the installer failed", e);
+        }
+        try {
+            // "No installs from unknown sources" would block the update itself.
+            d.clearUserRestriction(a, "no_install_unknown_sources");
+        } catch (RuntimeException e) {
+            Log.w(TAG, "lifting the restriction failed", e);
+        }
+        if (Build.VERSION.SDK_INT < 26) {
+            try {
+                // Android 7.1 and older: the switch itself must be on. Remember its value to put it back.
+                if (!unknownSourcesOn(c)) {
+                    d.setSecureSetting(a, Settings.Secure.INSTALL_NON_MARKET_APPS, "1");
+                    prefs(c).edit().putString(K_PREV_UNKNOWN_SOURCES, "0").commit();
+                }
+            } catch (RuntimeException e) {
+                Log.w(TAG, "turning on unknown sources failed", e);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean unknownSourcesOn(Context c) {
+        try {
+            return Settings.Secure.getInt(c.getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 0) == 1
+                    || Settings.Global.getInt(c.getContentResolver(), Settings.Global.INSTALL_NON_MARKET_APPS, 0) == 1;
+        } catch (RuntimeException e) {
+            return true; // cannot tell: do not touch it
+        }
+    }
+
+    /** A simple kiosk: leave the pinning so that another app (the installer) can open. */
+    static void unpinForUpdate(Activity a) {
+        try {
+            a.stopLockTask();
+        } catch (RuntimeException e) {
+            Log.w(TAG, "stopLockTask failed", e);
+        }
+    }
+
+    /** Closes the kiosk again after an update (no-op when no window is open). */
+    static void endUpdate(Context c) {
+        SharedPreferences p = prefs(c);
+        boolean open = p.getLong(K_UPDATE_UNTIL, 0) != 0;
+        String prev = p.getString(K_PREV_UNKNOWN_SOURCES, null);
+        p.edit().remove(K_UPDATE_UNTIL).remove(K_UPDATE_STARTED).remove(K_PREV_UNKNOWN_SOURCES)
+                .putLong(K_LAST_PIN_REQUEST, 0).commit();
+        if (!open) return;
+        if (prev != null && isDeviceOwner(c)) {
+            try {
+                dpm(c).setSecureSetting(admin(c), Settings.Secure.INSTALL_NON_MARKET_APPS, prev);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "restoring unknown sources failed", e);
+            }
+        }
+        // The full kiosk: allow-list back to this app only, restriction back on (the same call as at setup).
+        if (fullEnabled(c)) apply(c);
+    }
+
+    /**
+     * Ends the update window when it ran out, or (a screen of this app is in front) the installer was dismissed.
+     * @return true if a window was ended
+     */
+    static boolean endUpdateWindowIfDue(Context c, boolean screenInFront) {
+        SharedPreferences p = prefs(c);
+        long until = p.getLong(K_UPDATE_UNTIL, 0);
+        if (until == 0) return false;
+        long now = System.currentTimeMillis();
+        if (KioskUpdateGate.expired(now, until)
+                || (screenInFront && KioskUpdateGate.endEarly(now, p.getLong(K_UPDATE_STARTED, 0), until))) {
+            endUpdate(c);
+            return true;
+        }
+        return false;
     }
 
     // ---- switching off ----
@@ -433,6 +551,7 @@ final class Kiosk {
     /** At boot: a release never outlives a restart; the full kiosk settings are applied again. */
     static void onBoot(Context c) {
         sync(c);
+        endUpdate(c); // an update window never outlives a restart
         if (!enabled(c)) return;
         prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).putLong(K_LAST_PIN_REQUEST, 0).commit();
         if (fullEnabled(c)) apply(c);
