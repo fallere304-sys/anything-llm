@@ -120,7 +120,6 @@ public class CameraService extends Service implements HttpServer.Backend {
                 // The room made for the installer ran out (the update was not installed): close the kiosk again.
                 uptime.event("更新の導入の待ち時間が終わったので、キオスクを閉じました");
                 keepFront.reset();
-                if (Kiosk.simpleEnabled(CameraService.this)) bringToFront(interactive); // asks to pin again
             }
             boolean kiosk = Kiosk.enabled(CameraService.this);
             if (kiosk && Kiosk.endReleaseIfExpired(CameraService.this)) {
@@ -227,7 +226,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void prepareInstall() {
             // The full kiosk: the installer must be allowed to open and "unknown sources" must not be refused.
-            if (Kiosk.fullEnabled(CameraService.this)) Kiosk.beginUpdate(CameraService.this);
+            if (Kiosk.enabled(CameraService.this)) Kiosk.beginUpdate(CameraService.this);
         }
 
         @Override
@@ -251,23 +250,10 @@ public class CameraService extends Service implements HttpServer.Backend {
                             }
                         }
                     };
-                    KioskUpdateGate.Step step = Kiosk.beginUpdate(CameraService.this);
-                    if (step == KioskUpdateGate.Step.UNPIN_FIRST) {
-                        // A simple kiosk: another app cannot open from a pinned screen. A screen of this app leaves
-                        // the pinning first, then the installer follows.
-                        uptime.event("簡易キオスクの固定を、更新の導入の間だけ外します");
-                        try {
-                            startActivity(new Intent(CameraService.this, MainActivity.class)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    .putExtra(MainActivity.EXTRA_UNPIN, true));
-                        } catch (RuntimeException e) {
-                            Log.w(TAG, "cannot ask the screen to unpin", e);
-                        }
-                        main.postDelayed(open, 1_500L);
-                    } else {
-                        if (step == KioskUpdateGate.Step.WIDEN) uptime.event("キオスクを、更新の導入の間だけ開けます（最長 15 分）");
-                        open.run();
+                    if (Kiosk.beginUpdate(CameraService.this) == KioskUpdateGate.Step.WIDEN) {
+                        uptime.event("キオスクを、更新の導入の間だけ開けます（最長 15 分）");
                     }
+                    open.run();
                 }
             });
         }
@@ -671,10 +657,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (rl != null) sb.append('\n').append(rl);
         String ul = updates == null ? null : updates.statusLine();
         if (ul != null) sb.append('\n').append(ul);
-        if (Kiosk.enabled(this) || Kiosk.isDeviceOwner(this)) {
-            sb.append("\nキオスク: ").append(kioskLabel(Kiosk.state(this)));
-            if (Kiosk.simpleEnabled(this)) sb.append("（簡易）").append(Kiosk.pinned(this) ? "・固定中" : "・未固定");
-        }
+        if (Kiosk.isDeviceOwner(this)) sb.append("\nキオスク: ").append(kioskLabel(Kiosk.state(this)));
         if (settings.keepFront && overlayPermissionMissing()) {
             sb.append("\n自動で前面に戻すには「他のアプリの上に重ねて表示」を許可してください");
         }
@@ -698,11 +681,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         String base = String.format(Locale.US,
                 "{\"state\":\"%s\",\"motion\":%.4f,\"lastMotion\":%d,\"tempC\":%.1f,\"battery\":%d,\"power\":%s,"
                         + "\"charging\":%b,\"thermal\":\"%s\",\"freeBytes\":%d,\"storageFull\":%b,"
-                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"kiosk\":\"%s\",\"kioskMode\":\"%s\",\"remote\":%s}",
+                        + "\"rotation\":%d,\"viewers\":%d,\"error\":%s,\"monitoring\":%b,\"kiosk\":\"%s\",\"remote\":%s}",
                 state, p == null ? 0f : p.motionRatio(), p == null ? 0L : p.lastMotionWallMs(),
                 Float.isNaN(batteryTempC) ? 0f : batteryTempC, batteryPct, HttpServer.jsonString(powerState), charging, thermal,
                 store.usableBytes(), p != null && p.storageFull(), settings.rotation, hub.clients(),
-                err == null ? "null" : HttpServer.jsonString(err), monitoring, Kiosk.state(this), Kiosk.mode(this),
+                err == null ? "null" : HttpServer.jsonString(err), monitoring, Kiosk.state(this),
                 remote == null ? "null" : remote.statusJson());
         // New items are appended only: gas-viewer and older pages read the ones above.
         return base.substring(0, base.length() - 1) + extraStatusJson(p) + "}";

@@ -13,22 +13,13 @@ public class KioskUpdateGateTest {
     private static final long T0 = 1_000_000_000_000L;
 
     @Test
-    public void fullKioskWidensForTheUpdateWhetherPinnedOrNot() {
-        assertEquals(KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true, false, true));
-        assertEquals(KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true, false, false));
-    }
-
-    @Test
-    public void simpleKioskLeavesThePinningOnlyWhilePinned() {
-        assertEquals(KioskUpdateGate.Step.UNPIN_FIRST, KioskUpdateGate.stepFor(false, true, true));
-        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false, true, false));
+    public void kioskOnWidensForTheUpdate() {
+        assertEquals(KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true));
     }
 
     @Test
     public void noKioskMeansNothingChanges() {
-        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false, false, false));
-        // A stale "pinned" (some other app pinned the screen) is none of the kiosk's business.
-        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false, false, true));
+        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false));
     }
 
     @Test

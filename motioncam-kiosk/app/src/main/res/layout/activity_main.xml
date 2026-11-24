@@ -29,12 +29,13 @@
         android:layout_margin="12dp"
         android:orientation="horizontal">
 
-        <!-- Opens the kiosk home screen, or the kiosk setup (simple kiosk, or full when this app is the device owner). -->
+        <!-- Only on a device whose owner is this app (see Kiosk); opens the kiosk home / setup. -->
         <Button
             android:id="@+id/btn_kiosk"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/kiosk_open" />
+            android:text="@string/kiosk_open"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btn_update"

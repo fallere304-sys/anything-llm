@@ -7,10 +7,8 @@ import java.util.List;
  * Lets an update installed from this app (the system installer is another app) get through the kiosk.
  * Pure logic; {@link Kiosk} does the Android calls.
  *
- * Full kiosk (device owner): the installer's package is added to the lock-task allow-list and the
- * "unknown sources" restriction is lifted, both only for {@link #WINDOW_MS}.
- * Simple kiosk (screen pinning): another app cannot be opened from a pinned screen, so the pinning is
- * left for the update.
+ * The installer's package is added to the lock-task allow-list and the "unknown sources" restriction is
+ * lifted, both only for {@link #WINDOW_MS}.
  */
 final class KioskUpdateGate {
     /** How long the kiosk stays open for an update. The install replaces the app, which ends it earlier. */
@@ -19,20 +17,16 @@ final class KioskUpdateGate {
     static final long GRACE_MS = 30_000L;
 
     enum Step {
-        /** Not a kiosk, or a simple kiosk that is not pinned: nothing to do. */
+        /** Not a kiosk: nothing to do. */
         NONE,
-        /** Full kiosk: allow the installer and lift the restriction for the window. */
-        WIDEN,
-        /** Pinned simple kiosk: leave the pinning first, then open the installer. */
-        UNPIN_FIRST
+        /** Kiosk on: allow the installer and lift the restriction for the window. */
+        WIDEN
     }
 
     private KioskUpdateGate() {}
 
-    static Step stepFor(boolean full, boolean simple, boolean pinned) {
-        if (full) return Step.WIDEN;
-        if (simple && pinned) return Step.UNPIN_FIRST;
-        return Step.NONE;
+    static Step stepFor(boolean kioskEnabled) {
+        return kioskEnabled ? Step.WIDEN : Step.NONE;
     }
 
     /** This app first, then each installer package once (blank names and this app's own name are skipped). */
