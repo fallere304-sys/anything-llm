@@ -53,10 +53,25 @@
   .cb input:disabled + .box { opacity: .4; }
   li { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #2a2a2a; }
   li.checked { background: #1a2238; }
+  li .thumb { flex: none; display: block; width: 80px; height: 60px; background: #222; border-radius: 4px; overflow: hidden; }
+  li .thumb img { width: 80px; height: 60px; object-fit: cover; display: block; }
+  li .thumb img.none { visibility: hidden; }
+  @media (max-width: 480px) {
+    li { gap: 6px; padding: 8px 2px; }
+    li .thumb, li .thumb img { width: 56px; height: 42px; }
+    li .dur { width: 3.6em; font-size: 12px; }
+    li .info a { font-size: 13px; word-break: break-all; }
+    li .actions { gap: 4px; flex-direction: column; }
+    li .actions .btn, li .actions button, li .actions a { padding: 5px 8px; font-size: 12px; }
+  }
   li .dur { flex: none; width: 4.6em; text-align: right; font-size: 14px; font-variant-numeric: tabular-nums; color: #ddd; }
   li .info { flex: 1; min-width: 0; }
   li .info a { color: #8ab4ff; }
   li.playing .info a { font-weight: bold; }
+  li.playing { background: #16301c; border-left: 4px solid #4caf50; }
+  /* The list scrolls by itself, so the video being played can sit right under the player. */
+  #list { position: relative; max-height: 58vh; min-height: 120px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-bottom: 1px solid #2a2a2a; }
+  .nowtag { color: #81c784; font-size: 12px; font-weight: bold; }
   li .actions { display: flex; gap: 6px; flex: none; }
   .meta { color: #999; font-size: 13px; }
   video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; margin-top: 8px; display: none; }
@@ -83,7 +98,7 @@
     flex: 1 1 12em; max-width: 22em; font-size: 15px; padding: 6px 8px; border-radius: 6px; border: 1px solid #444;
     background: #1f1f1f; color: #eee; box-sizing: border-box; }
   .settings .note { flex-basis: 100%; font-size: 12px; color: #ffb74d; }
-  #settingsMsg.err { color: #ff8a80; }
+  #settingsMsg.err, #updateMsg.err { color: #ff8a80; }
   #settingsMsg { margin-top: 8px; min-height: 1.4em; font-size: 14px; }
 </style>
 </head>
@@ -100,6 +115,9 @@
       <div>監視オフ中です（カメラ・動体検知・録画は停止しています）</div>
       <button type="button" id="monOn">監視を開始</button>
     </div>
+    <div id="policyMsg" class="msg hidden">
+      <div id="policyText"></div>
+    </div>
     <div id="paused" class="msg hidden">
       <div>発熱を抑えるため、ライブ映像は10分で自動停止します</div>
       <button id="resume">ライブ再開</button>
@@ -109,8 +127,7 @@
 
   <!-- The sticky toolbar stays pinned only while this section is on screen. -->
   <section>
-  <h2>録画</h2>
-  <video id="player" controls playsinline></video>
+  <h2 id="recHead">録画</h2>
   <div class="toolbar">
     <label class="cb all"><input type="checkbox" id="selAll"><span class="box"></span>すべて選択</label>
     <button type="button" id="bulkSave" disabled>一括保存</button>
@@ -118,6 +135,7 @@
     <div id="selInfo" class="meta"></div>
   </div>
   <div id="notice" class="meta" role="status"></div>
+  <video id="player" controls playsinline></video>
   <ul id="list"><li class="meta">読み込み中…</li></ul>
   </section>
   <h2>稼働記録</h2>
@@ -144,6 +162,36 @@
       <div class="settings" id="settingsForm">読み込み中…</div>
       <p><button type="button" id="saveSettings">保存</button></p>
       <div id="settingsMsg" class="meta"></div>
+    </details>
+  </div>
+
+  <h2>アプリの更新</h2>
+  <div class="panel">
+    <dl class="kv" id="updateKv"></dl>
+    <p>
+      <button type="button" id="updCheck">インターネットから確認</button>
+      <button type="button" id="updDownload" class="hidden">ダウンロード</button>
+      <button type="button" id="updInstall" class="hidden">導入画面を端末に表示</button>
+    </p>
+    <div id="updateMsg" class="meta" role="status"></div>
+    <p class="meta">更新の入口は2つあります。どちらで受け取った APK も同じ検証（SHA-256・署名が今のアプリと同じ鍵か・版が新しいか）を通し、最後は 端末の Android 標準の導入画面で確認します。録画と設定は消えません。</p>
+    <details id="pushBox">
+      <summary>ブラウザから送る（USB ケーブル不要・家の Wi-Fi 内だけ）</summary>
+      <p class="meta" id="pushInfo">読み込み中…</p>
+      <ol class="meta">
+        <li>端末の画面の「更新」ボタン →「ブラウザから送る」を押すと、6桁のコードが 端末の画面にだけ出ます（10分有効・1回だけ）。</li>
+        <li>下で新しい APK を選び、そのコードを入力して「更新を送る」を押します。</li>
+        <li>検証に通ると、端末の「更新」ボタンから導入できます（上の「導入画面を端末に表示」でも可）。</li>
+      </ol>
+      <div class="settings">
+        <div class="row"><label class="name" for="upFile">APK ファイル</label><input type="file" id="upFile" accept=".apk,application/vnd.android.package-archive"></div>
+        <div class="row"><label class="name" for="upCode">端末に表示されたコード</label>
+          <input type="text" id="upCode" maxlength="6" inputmode="numeric" autocomplete="off" placeholder="6桁"></div>
+      </div>
+      <p><button type="button" id="upSend">更新を送る</button></p>
+      <div id="upMsg" class="meta" role="status"></div>
+      <div id="upSha" class="meta fp"></div>
+      <p class="meta">同じ署名（同じ鍵）の、いまより新しい版の APK だけ受け付けます（上限 30MB）。外出先の HTTPS からは使えません。</p>
     </details>
   </div>
 
@@ -279,6 +327,7 @@
   }
 
   function render() {
+    var keepScroll = listEl.scrollTop; // rebuilding the rows must not throw the list back to the top
     listEl.textContent = '';
     if (!items.length) listEl.appendChild(el('li', 'まだ録画はありません', 'meta'));
     for (var i = 0; i < items.length; i++) {
@@ -295,10 +344,20 @@
       label.appendChild(chk);
       label.appendChild(el('span', null, 'box'));
 
+      var thumb = el('a', null, 'thumb');
+      thumb.href = recUrl(it.name);
+      thumb.setAttribute('data-action', 'play');
+      thumb.setAttribute('aria-label', fmtName(it.name) + ' を再生');
+      var timg = el('img');
+      timg.alt = '';
+      timg.setAttribute('data-src', '/thumb/' + it.name);
+      thumb.appendChild(timg);
+
       var dur = el('div', fmtLen(it.duration), 'dur');
       dur.title = '録画時間';
 
       var info = el('div', null, 'info');
+      if (playing === it.name) info.appendChild(el('div', '▶ 再生中', 'nowtag'));
       var play = el('a', fmtName(it.name));
       play.href = recUrl(it.name);
       play.setAttribute('data-action', 'play');
@@ -316,12 +375,40 @@
       actions.appendChild(del);
 
       li.appendChild(label);
+      li.appendChild(thumb);
       li.appendChild(dur);
       li.appendChild(info);
       li.appendChild(actions);
       listEl.appendChild(li);
     }
     updateToolbar();
+    listEl.scrollTop = keepScroll;
+    loadThumbs();
+  }
+
+  /** Scrolls the list so the video being played is the first row, right under the player. */
+  function scrollToPlaying() {
+    var rows = listEl.getElementsByTagName('li');
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute('data-name') === playing) { listEl.scrollTop = rows[i].offsetTop; return; }
+    }
+  }
+
+  // Thumbnails are fetched one after another (the phone makes missing ones on first request, so a
+  // long list must not ask for all of them at once). The browser keeps them for a day.
+  var thumbRun = 0;
+  function loadThumbs() {
+    var run = ++thumbRun;
+    var imgs = [], found = listEl.getElementsByTagName('img');
+    for (var f = 0; f < found.length; f++) imgs.push(found[f]);
+    var i = 0;
+    (function next() {
+      if (run !== thumbRun || i >= imgs.length) return;
+      var im = imgs[i++];
+      im.onload = function () { im.onload = im.onerror = null; next(); };
+      im.onerror = function () { im.className = 'none'; im.onload = im.onerror = null; next(); };
+      im.src = im.getAttribute('data-src');
+    })();
   }
 
   function loadList(done) {
@@ -348,7 +435,7 @@
     }
     return null;
   }
-  listEl.addEventListener('change', function (ev) {
+  function onRowChange(ev) {
     var t = ev.target;
     if (!t || t.type !== 'checkbox') return;
     var name = t.getAttribute('data-name');
@@ -357,8 +444,8 @@
     while (node && node.tagName !== 'LI') node = node.parentNode;
     if (node) node.className = rowClass(name);
     updateToolbar();
-  });
-  listEl.addEventListener('click', function (ev) {
+  }
+  function onRowClick(ev) {
     var t = ev.target;
     while (t && t !== listEl && !(t.getAttribute && t.getAttribute('data-action'))) t = t.parentNode;
     if (!t || t === listEl) return;
@@ -371,13 +458,17 @@
       player.style.display = 'block';
       player.src = recUrl(name);
       try { player.play(); } catch (e) { /* autoplay may be refused; controls remain */ }
-      if (player.scrollIntoView) player.scrollIntoView();
       render();
+      scrollToPlaying();
+      var head = $('recHead');
+      if (head && head.scrollIntoView) head.scrollIntoView(); // shows toolbar, player and the list's first row
     } else if (action === 'delete') {
       ev.preventDefault();
       deleteFiles([name]);
     }
-  });
+  }
+  listEl.addEventListener('change', onRowChange);
+  listEl.addEventListener('click', onRowClick);
 
   selAll.addEventListener('change', function () {
     // From "partial" or "none" -> select all; from "all" -> clear.
@@ -734,12 +825,122 @@
   }
   monToggle.addEventListener('click', function () { setMonitoring(!monitoringOn); });
   $('monOn').addEventListener('click', function () { setMonitoring(true); });
+  // ---- why monitoring is stopped / detection mode ----
+  var policyMsg = $('policyMsg'), policyText = $('policyText');
+  function showPolicy(p) {
+    // The user's own off switch has its own banner; everything else (heat, battery, sleep time, update) is shown here.
+    var other = p && !p.active && !(p.reasons.length === 1 && p.reasons[0] === 'user_off');
+    show(policyMsg, !!other);
+    if (other) policyText.textContent = '監視は止まっています: ' + p.text;
+  }
+
+  // ---- app update ----
+  var updateKv = $('updateKv'), updateMsg = $('updateMsg'), updCheck = $('updCheck'),
+      updDownload = $('updDownload'), updInstall = $('updInstall');
+  var UPD_PHASE = { idle: '未確認', checking: '確認中…', up_to_date: '最新です', available: '新しい版があります',
+                    downloading: 'ダウンロード中', receiving: 'ブラウザから受信中', ready: '導入できます', error: 'うまくいきませんでした' };
+  function updSay(text, isError) {
+    updateMsg.textContent = text || '';
+    updateMsg.className = 'meta' + (isError ? ' err' : '');
+  }
+  function showUpdate(u) {
+    if (!u) return;
+    var rows = [['状態', (UPD_PHASE[u.phase] || u.phase) + (u.phase === 'downloading' ? '（' + Math.round(u.progress * 100) + '%）' : '')],
+                ['今の版', u.installed.name + '（' + u.installed.code + '）']];
+    if (u.latest) {
+      rows.push([u.latest.source === 'push' ? '受信した版' : '新しい版', u.latest.name + '（' + u.latest.code + '）  ' + fmtSize(u.latest.size)
+        + (u.latest.source === 'push' ? '  ブラウザから受信' : '')]);
+      if (u.latest.notes) rows.push(['内容', u.latest.notes]);
+      rows.push(['APKのSHA-256', u.latest.sha256, 'fp']);
+    }
+    rows.push(['最後の確認', u.lastCheck ? fmtTime(u.lastCheck) : 'まだ']);
+    rows.push(['次の自動確認', !u.auto ? '自動確認オフ' : (u.nextCheck ? fmtTime(u.nextCheck) : 'まもなく')]);
+    if (u.pinned) rows.push(['SHA-256の照合', '設定した値と一致を必須にしています']);
+    fillKv(updateKv, rows);
+    show(updDownload, u.phase === 'available' || (u.phase === 'error' && !!u.latest && u.action === 'download'));
+    show(updInstall, u.phase === 'ready');
+    updCheck.disabled = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'receiving';
+    showPush(u);
+    if (u.phase === 'error' && u.error) updSay(u.error, true);
+    else if (u.phase === 'ready' && u.guide) updSay(u.guide, true);
+  }
+  // ---- app update, entrance 2: send an APK from this browser (LAN only) ----
+  var upFile = $('upFile'), upCode = $('upCode'), upSend = $('upSend'), upMsg = $('upMsg'), upSha = $('upSha');
+  function upSay(text, isError) {
+    upMsg.textContent = text || '';
+    upMsg.className = 'meta' + (isError ? ' err' : '');
+    upMsg.style.color = isError ? '#ff8a80' : '';
+  }
+  function showPush(u) {
+    var p = u.push;
+    if (!p) return;
+    var t = 'いまの版: ' + u.installed.name + '　';
+    if (u.phase === 'receiving') t += '端末が APK を受信中です。';
+    else if (u.phase === 'ready' && u.latest && u.latest.source === 'push') t += '検証済みの更新（版 ' + u.latest.name + '）が 端末で導入待ちです。端末の「更新」ボタンを押してください。';
+    else if (p.open) t += '端末が更新を受け付け中です（あと約' + Math.ceil(p.remainingSec / 60) + '分）。';
+    else t += '端末は受け付けていません。端末の画面の「更新」→「ブラウザから送る」を押してください。';
+    $('pushInfo').textContent = t;
+  }
+  upSend.addEventListener('click', function () {
+    var f = upFile.files && upFile.files[0], code = upCode.value.replace(/\s/g, '');
+    upSha.textContent = '';
+    if (!f) { upSay('APK ファイルを選んでください', true); return; }
+    if (!/^[0-9]{6}$/.test(code)) { upSay('端末の画面に表示された6桁のコードを入力してください', true); return; }
+    upSend.disabled = true;
+    upSay('送信しています… 0%');
+    var x = new XMLHttpRequest();
+    x.open('POST', '/api/update/push');
+    x.setRequestHeader('X-MotionCam-Action', 'update');
+    x.setRequestHeader('X-MotionCam-Code', code);
+    x.setRequestHeader('Content-Type', 'application/vnd.android.package-archive');
+    if (x.upload) x.upload.onprogress = function (e) {
+      if (e.lengthComputable) upSay('送信しています… ' + Math.floor(e.loaded * 100 / e.total) + '%');
+    };
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4) return;
+      upSend.disabled = false;
+      var r = null;
+      try { r = JSON.parse(x.responseText || '{}'); } catch (e) { r = null; }
+      if (!x.status) { upSay('通信エラーです。端末に届いていない可能性があります。もう一度お試しください', true); return; }
+      if (r && r.sha256) upSha.textContent = 'SHA-256: ' + r.sha256 + '（PC の sha256sum の値と見比べられます）';
+      if (r && r.ok) {
+        upCode.value = '';
+        upSay('✔ ' + r.message + '。端末の「更新」ボタンから導入できます（ここの「導入画面を端末に表示」でも可）。');
+      } else {
+        upSay('✖ ' + ((r && r.message) || ('HTTP ' + x.status)), true);
+      }
+      loadStatus();
+    };
+    x.send(f);
+  });
+
+  function updAct(action) {
+    updSay('実行しています…');
+    request('POST', '/api/update', 'action=' + action, { 'Content-Type': 'application/x-www-form-urlencoded', 'X-MotionCam-Action': 'update' },
+      function (err, text) {
+        var r = {};
+        try { r = JSON.parse(text || '{}'); } catch (e) { /* keep */ }
+        if (err) { updSay('実行できませんでした（' + err.message + '）', true); return; }
+        if (!r.ok) { updSay(r.message || '実行できませんでした', true); return; }
+        updSay(action === 'install' ? '端末の画面に導入の確認が出ます。端末で「インストール」を押してください。' : '開始しました');
+        setTimeout(loadStatus, 1500);
+      });
+  }
+  updCheck.addEventListener('click', function () { updAct('check'); });
+  updDownload.addEventListener('click', function () { updAct('download'); });
+  updInstall.addEventListener('click', function () {
+    if (window.confirm('端末の画面にアプリの導入確認を出します。\n導入中は監視が止まります。続けますか？')) updAct('install');
+  });
+
   var lastState = '';
   function loadStatus() {
     getJson('/api/status', function (err, s) {
       if (err) { stateEl.textContent = '接続できません'; stateEl.className = ''; return; }
       var txt = (STATE[s.state] || s.state) + '  電池 ' + (s.battery >= 0 ? s.battery + '%・' : '') + s.tempC.toFixed(1) + '℃'
         + (s.power ? '（' + s.power + '）' : (s.charging ? '（充電中）' : '')) + '  空き ' + (s.freeBytes / 1e9).toFixed(1) + ' GB';
+      if (s.mode) {
+        txt += '  ［' + (s.mode === 'person' ? '人を認識' + (s.person && s.state !== 'paused' && s.state !== 'stopped' && s.state !== 'cooling' ? (s.person.present ? '・人あり' : '・人なし') : '') + (s.person && s.person.bodyModel === 'none' ? '・体のモデルなし' : (s.person && s.person.bodyModel === 'failed' ? '・体のモデル不可' : '')) : '動体検知') + '］';
+      }
       if (s.lastMotion) txt += '  最終検知 ' + new Date(s.lastMotion).toLocaleTimeString();
       if (s.error) txt += '  ⚠ ' + s.error;
       // Display only: the kiosk can be switched only on the device itself (PIN), never from here.
@@ -753,6 +954,8 @@
         live.style.webkitTransform = live.style.transform = 'rotate(' + rotation + 'deg)';
       }
       showRemote(s.remote);
+      showPolicy(s.policy);
+      showUpdate(s.update);
       // Refresh the list when a recording has just finished (not while a delete is running).
       if (lastState === 'recording' && s.state !== 'recording' && !busy) loadList();
       lastState = s.state;

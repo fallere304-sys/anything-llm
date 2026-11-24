@@ -1,5 +1,6 @@
 package com.z4motioncam;
 
+import android.content.Context;
 import android.graphics.ImageFormat;
 import android.graphics.Rect;
 import android.graphics.YuvImage;
@@ -48,6 +49,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         void event(String text);
     }
 
+    private final Context context;
     private final AppSettings settings;
     private final RecordingStore store;
     private final FrameHub hub;
@@ -59,6 +61,8 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
     private PreviewSink sink;
     private int width;
     private int height;
+    /** Person mode: motion area (share of the grid) that opens the gate; the shape check does the rest. */
+    static final float PERSON_GATE_AREA = 0.006f;
     private MotionDetector detector;
     private VideoRecorder recorder;
     private final ByteArrayOutputStream jpegBuf = new ByteArrayOutputStream(64 * 1024);
@@ -70,6 +74,18 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
     private int[] activeRange;
     private int[] currentRange;
     private long lastActiveMs;
+
+    /** Person mode only (null in motion mode): see PersonGate for the rules. */
+    private PersonDetector person;
+    private HybridPersonDetector hybrid;
+    /** Body model of this build: "ok", "none" (light build) or "failed"; "" outside person mode. */
+    private volatile String bodyModelState = "";
+    private final PersonGate gate = new PersonGate();
+    private final PersonDetector.Input personInput = new PersonDetector.Input();
+    private volatile long lastPersonSeenMs;
+    private volatile long lastPersonWallMs;
+    private volatile String personBasis = "";
+    private static final long PERSON_STATUS_HOLD_MS = 10_000L;
 
     private volatile ThermalPolicy.Level level = ThermalPolicy.Level.NORMAL;
     private long lastAnalyzeMs;
@@ -88,7 +104,8 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
     private volatile String error;
     private volatile boolean storageFull;
 
-    CameraPipeline(AppSettings settings, RecordingStore store, FrameHub hub, Events events) {
+    CameraPipeline(Context context, AppSettings settings, RecordingStore store, FrameHub hub, Events events) {
+        this.context = context.getApplicationContext();
         this.settings = settings;
         this.store = store;
         this.hub = hub;
@@ -163,6 +180,27 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         return error;
     }
 
+    /** Person mode: the last check saw a person within the last few seconds. */
+    boolean personPresent() {
+        return person != null && lastPersonSeenMs > 0
+                && SystemClock.elapsedRealtime() - lastPersonSeenMs < PERSON_STATUS_HOLD_MS;
+    }
+
+    long lastPersonWallMs() {
+        return lastPersonWallMs;
+    }
+
+    String personBasis() {
+        return personBasis;
+    }
+
+    /** "ok" / "none" / "failed" for the body model, "" outside person mode; "failed" also once it kept failing while running. */
+    String bodyModelState() {
+        HybridPersonDetector h = hybrid;
+        if (h != null && "ok".equals(bodyModelState) && !h.bodyUsable()) return "failed";
+        return bodyModelState;
+    }
+
     boolean storageFull() {
         return storageFull;
     }
@@ -203,6 +241,18 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             liveFrame = liveScale == 1 ? null : new byte[(width / 2) * (height / 2) * 3 / 2];
             liveRect = new Rect(0, 0, width / liveScale, height / liveScale);
             detector = MotionDetector.forFrame(width, height);
+            gate.reset();
+            if (settings.personMode()) {
+                AndroidBodyModel model = AndroidBodyModel.open(context);
+                hybrid = new HybridPersonDetector(new AndroidFaceFinder(), model.finder(), settings.personSens);
+                person = hybrid;
+                bodyModelState = model.state();
+                if ("failed".equals(model.state())) events.event("体のモデルを読み込めませんでした（顔と形だけで人を判定します）");
+            } else {
+                person = null;
+                hybrid = null;
+                bodyModelState = "";
+            }
             recorder = new VideoRecorder(width, height, settings.bitrate(), settings.fps, settings.rotation,
                     settings.timestamp);
 
@@ -231,6 +281,11 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
 
     private void close() {
         stopRecording();
+        if (person != null) {
+            person.close();
+            person = null;
+            hybrid = null;
+        }
         if (camera != null) {
             try {
                 camera.setPreviewCallbackWithBuffer(null);
@@ -288,17 +343,28 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
 
         if (now - lastAnalyzeMs >= ThermalPolicy.analyzeIntervalMs(l)) {
             lastAnalyzeMs = now;
-            boolean motion = detector.update(frame, width, height, settings.motionAreaThreshold());
+            // Person mode looks at the shape afterwards, so its gate may be as sensitive as it gets.
+            float area = settings.motionAreaThreshold();
+            if (person != null) area = Math.min(area, PERSON_GATE_AREA);
+            boolean motion = detector.update(frame, width, height, area);
             motionRatio = detector.lastRatio();
+            if (person != null) {
+                person.observeMotion(detector.changedMask(), detector.gridW(), detector.gridH(), settings.rotation, now);
+            }
             if (motion) {
                 lastMotionMs = now;
                 lastMotionWallMs = System.currentTimeMillis();
-                if (!recorder.isRecording()) startRecording(now);
+                if (person != null) gate.onMotion(now); // person mode: motion only opens the gate
+                else if (!recorder.isRecording()) startRecording(now);
             }
         }
+        if (person != null) checkPerson(frame, now, l);
 
         if (recorder.isRecording()) {
-            if (now - lastMotionMs > settings.postRecordSec * 1000L) {
+            long keepMs = settings.postRecordSec * 1000L;
+            boolean idle = person != null ? gate.shouldStop(now, keepMs) : now - lastMotionMs > keepMs;
+            if (idle) {
+                if (person != null) events.event("人が見えなくなって" + settings.postRecordSec + "秒たったため、録画を止めました");
                 stopRecording();
             } else {
                 boolean timeUp = settings.segmentMin > 0 && now - recorder.startedAtMs() > settings.segmentMin * 60_000L;
@@ -339,6 +405,41 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         }
 
         updateSensorRate(wanted || recorder.isRecording(), l, now);
+    }
+
+    /**
+     * Person mode: asks the detector (only while motion is recent, or every few seconds while
+     * recording) and lets {@link PersonGate} decide when to start.
+     */
+    private void checkPerson(byte[] frame, long now, ThermalPolicy.Level l) {
+        if (!gate.wantCheck(now, recorder.isRecording(), l)) return;
+        PersonDetector.Input in = personInput;
+        in.nowMs = now;
+        in.nv21 = frame;
+        in.width = width;
+        in.height = height;
+        in.rotation = settings.rotation;
+        in.motionMask = detector.changedMask();
+        in.gridW = detector.gridW();
+        in.gridH = detector.gridH();
+        in.recording = recorder.isRecording();
+        in.thermal = l;
+        PersonDetector.Result r = person.detect(in);
+        in.nv21 = null;
+        if (r == PersonDetector.Result.SKIPPED) return; // the body model is rate-limited: not a check
+        gate.onResult(now, r.person, recorder.isRecording());
+        if (r.person) {
+            lastPersonSeenMs = now;
+            lastPersonWallMs = System.currentTimeMillis();
+            personBasis = r.basis;
+        }
+        if (!recorder.isRecording() && gate.shouldStart(now)) {
+            startRecording(now);
+            if (recorder.isRecording()) {
+                gate.onRecordingStarted(now);
+                events.event("人を検知したため録画を開始しました（根拠: " + r.basis + "）");
+            }
+        }
     }
 
     /**
@@ -408,6 +509,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         if (recorder != null && recorder.isRecording()) {
             File f = recorder.stop();
             Log.i(TAG, "recording finished " + (f == null ? "(empty)" : f.getName()));
+            store.requestThumb(f); // thumbnail for the recordings list, made in the background
         }
         recording = false;
     }
