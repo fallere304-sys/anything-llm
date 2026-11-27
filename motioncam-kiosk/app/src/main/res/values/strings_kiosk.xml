@@ -28,7 +28,8 @@
     <string name="kiosk_state_on">キオスク: 有効（ロック中）</string>
     <string name="kiosk_state_released">キオスク: 一時解除中（あと%1$d分%2$02d秒で戻ります）</string>
     <string name="kiosk_state_off">キオスク: 無効</string>
-    <string name="kiosk_released_hint">一時解除中です。端末の設定で Google アカウントの追加や Wi-Fi の設定ができます。10分たつか「キオスクに戻る」を押すと元に戻ります。</string>
+    <string name="kiosk_released_hint">一時解除中です。端末の設定で Google アカウントの追加や Wi-Fi の設定ができます。10分たつか「キオスクに戻る」を押すと元に戻ります。\nAndroid 5 の端末では、アプリの更新の導入もこの間に行います。</string>
+    <string name="kiosk_update_needs_release">キオスク中は、この端末（Android 5）では更新を導入できません。端末で「管理（暗証番号）」→「一時解除」を押してから、もう一度「更新を導入」してください（受け取った更新はそのまま残ります）</string>
     <string name="kiosk_release">一時解除（10分）</string>
     <string name="kiosk_open_settings">端末の設定を開く</string>
     <string name="kiosk_relock">キオスクに戻る</string>

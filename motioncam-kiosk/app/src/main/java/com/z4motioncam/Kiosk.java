@@ -214,13 +214,32 @@ final class Kiosk {
     static void enterIfNeeded(Activity a) {
         endReleaseIfExpired(a);
         endUpdateWindowIfDue(a, true);
-        if (!enabled(a) || released(a) || !KioskPolicy.forApi(Build.VERSION.SDK_INT).lockTask) return;
-        if (pinned(a)) return;
+        lock(a, 0);
+    }
+
+    /**
+     * Android 5 refuses a lock request from a screen that is still on its way to the front (seen in
+     * onResume when the app returns from a settings screen), so the result is checked and asked again.
+     */
+    private static final long[] LOCK_RETRY_MS = {300L, 1_000L, 3_000L, 8_000L};
+
+    private static void lock(final Activity a, final int attempt) {
+        if (a.isFinishing() || !enabled(a) || released(a) || !KioskPolicy.forApi(Build.VERSION.SDK_INT).lockTask
+                || pinned(a)) {
+            return;
+        }
         try {
             a.startLockTask();
         } catch (RuntimeException e) {
             Log.w(TAG, "startLockTask failed", e);
         }
+        if (attempt >= LOCK_RETRY_MS.length) return;
+        a.getWindow().getDecorView().postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                lock(a, attempt + 1);
+            }
+        }, LOCK_RETRY_MS[attempt]);
     }
 
     // ---- temporary release ----
@@ -237,12 +256,33 @@ final class Kiosk {
             Log.w(TAG, "stopLockTask failed", e);
         }
         setBars(a, false, new StringBuilder());
+        if (KioskUpdateGate.releaseLiftsInstallRestriction(Build.VERSION.SDK_INT)) {
+            try {
+                dpm(a).clearUserRestriction(admin(a), "no_install_unknown_sources");
+            } catch (RuntimeException e) {
+                Log.w(TAG, "lifting the restriction failed", e);
+            }
+        }
     }
 
     /** Ends a release now (the caller then brings a screen to the front, which locks again). */
     static void endRelease(Context c) {
         prefs(c).edit().putLong(K_RELEASED_UNTIL, 0).commit();
-        if (enabled(c)) setBars(c, true, new StringBuilder());
+        if (!enabled(c)) return;
+        setBars(c, true, new StringBuilder());
+        for (String r : KioskPolicy.RESTRICTIONS) {
+            try {
+                dpm(c).addUserRestriction(admin(c), r);
+            } catch (RuntimeException e) {
+                Log.w(TAG, r + " failed", e);
+            }
+        }
+    }
+
+    /** A new version was installed: close whatever was opened for it (update window or release). */
+    static void onPackageReplaced(Context c) {
+        endUpdate(c);
+        if (released(c)) endRelease(c);
     }
 
     /** True if a release had run out and was ended just now (the kiosk must be brought back to the front). */
@@ -262,11 +302,12 @@ final class Kiosk {
      * Called just before the system installer is opened for an update (the installer is another app, which
      * lock task mode would refuse). Opens the room for it: allow-list, restriction, "unknown sources" (see
      * {@link KioskUpdateGate}). It is undone by {@link #endUpdate} (new version started, time out, or the
-     * installer was dismissed). Does nothing unless the kiosk is on.
+     * installer was dismissed). Does nothing unless the kiosk is on; on Android 5 it opens nothing and
+     * answers {@link KioskUpdateGate.Step#NEEDS_RELEASE} while locked.
      */
     static KioskUpdateGate.Step beginUpdate(Context c) {
-        KioskUpdateGate.Step s = KioskUpdateGate.stepFor(enabled(c));
-        if (s == KioskUpdateGate.Step.NONE) return s;
+        KioskUpdateGate.Step s = KioskUpdateGate.stepFor(enabled(c), released(c), Build.VERSION.SDK_INT);
+        if (s != KioskUpdateGate.Step.WIDEN) return s;
         long now = System.currentTimeMillis();
         prefs(c).edit().putLong(K_UPDATE_UNTIL, now + KioskUpdateGate.WINDOW_MS).putLong(K_UPDATE_STARTED, now).commit();
         widenForUpdate(c);
@@ -279,7 +320,7 @@ final class Kiosk {
         try {
             java.util.List<String> installers = new java.util.ArrayList<>();
             Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(
-                    android.net.Uri.parse("content://" + c.getPackageName() + ".update/x.apk"),
+                    android.net.Uri.parse(KioskUpdateGate.probeUri(Build.VERSION.SDK_INT, c.getPackageName())),
                     "application/vnd.android.package-archive");
             for (ResolveInfo r : c.getPackageManager().queryIntentActivities(i, 0)) {
                 if (r.activityInfo != null) installers.add(r.activityInfo.packageName);
@@ -395,6 +436,9 @@ final class Kiosk {
         }
         try {
             d.clearDeviceOwnerApp(a.getPackageName());
+            // Ownership gone, the app would stay listed as a device administrator (seen on Android 5)
+            // and could not be uninstalled: drop that too, so the device is back to normal.
+            d.removeActiveAdmin(c);
         } catch (RuntimeException e) {
             fail(failed, "clear-device-owner", e);
         }

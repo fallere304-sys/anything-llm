@@ -183,7 +183,23 @@ public class KioskAdminActivity extends Activity {
         add(R.string.kiosk_disable, new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                confirmDisable();
+                if (pinOk) {
+                    confirmDisable();
+                    return;
+                }
+                // Opened during a release without the PIN: removing the kiosk still needs it.
+                KioskUi.askPin(KioskAdminActivity.this, R.string.kiosk_pin_title, new KioskUi.Callback() {
+                    @Override
+                    public void ok() {
+                        pinOk = true;
+                        confirmDisable();
+                    }
+
+                    @Override
+                    public void cancel() {
+                        // stay on this screen
+                    }
+                });
             }
         });
         add(R.string.kiosk_back, new View.OnClickListener() {
@@ -212,6 +228,8 @@ public class KioskAdminActivity extends Activity {
             leave();
             return;
         }
+        // The release may run out while this screen stays open: lock it again (no-op while locked).
+        if (!rel) Kiosk.enterIfNeeded(this);
         if (rel) {
             long s = Kiosk.releaseRemainingMs(this) / 1000L;
             state.setText(getString(R.string.kiosk_state_released, s / 60, s % 60));

@@ -44,8 +44,10 @@ final class UpdateManager {
         /**
          * Called when an install is requested, before the "unknown sources" advice is computed: a kiosk may
          * have to make room for the installer first (see {@link KioskUpdateGate}).
+         *
+         * @return null to go on, otherwise why the installer cannot be opened now (shown to the person)
          */
-        void prepareInstall();
+        String prepareInstall();
 
         /** Show the installer. Called on a background thread; the host moves to the main thread. */
         void launchInstaller(Intent intent);
@@ -317,7 +319,8 @@ final class UpdateManager {
     synchronized String install() {
         final UpdateManifest m = available;
         if (m == null || phase != Phase.READY) return "導入できる更新がありません。先にダウンロードしてください";
-        host.prepareInstall();
+        String refusal = host.prepareInstall();
+        if (refusal != null) return refusal;
         String guide = unknownSourcesAdvice();
         if (guide != null) {
             try {

@@ -22,9 +22,9 @@ public class BootReceiver extends BroadcastReceiver {
             }
         }
         if (replaced) {
-            // The update is in: close the room the kiosk made for the installer (allow-list, restriction).
+            // The update is in: close the room the kiosk made for the installer (window or release).
             try {
-                Kiosk.endUpdate(context);
+                Kiosk.onPackageReplaced(context);
             } catch (RuntimeException ignored) {
                 // monitoring must restart regardless
             }
@@ -38,6 +38,9 @@ public class BootReceiver extends BroadcastReceiver {
         // The service first: newer Android versions may refuse to open a screen from here, and
         // monitoring must not depend on it (the service brings the screen up itself later).
         context.startService(new Intent(context, CameraService.class));
+        // Kiosk, just booted: the switch screen is the home screen and stays up; do not cover it.
+        // (When the screen sleeps, the service brings the dark status screen to the front.)
+        if (!replaced && Kiosk.enabled(context)) return;
         try {
             context.startActivity(new Intent(context, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -224,9 +224,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
 
         @Override
-        public void prepareInstall() {
-            // The full kiosk: the installer must be allowed to open and "unknown sources" must not be refused.
-            if (Kiosk.enabled(CameraService.this)) Kiosk.beginUpdate(CameraService.this);
+        public String prepareInstall() {
+            // The installer must be allowed to open and "unknown sources" must not be refused.
+            if (Kiosk.beginUpdate(CameraService.this) != KioskUpdateGate.Step.NEEDS_RELEASE) return null;
+            String why = getString(R.string.kiosk_update_needs_release);
+            uptime.event(why);
+            return why;
         }
 
         @Override
@@ -234,26 +237,26 @@ public class CameraService extends Service implements HttpServer.Backend {
             main.post(new Runnable() {
                 @Override
                 public void run() {
+                    KioskUpdateGate.Step step = Kiosk.beginUpdate(CameraService.this);
+                    if (step == KioskUpdateGate.Step.NEEDS_RELEASE) {
+                        // The release ran out while the file was being checked.
+                        uptime.event(getString(R.string.kiosk_update_needs_release));
+                        return;
+                    }
+                    if (step == KioskUpdateGate.Step.WIDEN) {
+                        uptime.event("キオスクを、更新の導入の間だけ開けます（最長 15 分）");
+                    }
                     updatingUntilMs = SystemClock.elapsedRealtime() + UPDATE_HOLD_MS;
                     applyPolicy(); // stops the camera and closes the recording before the installer takes over
                     if (!power.isInteractive()) screenOn.acquire(10_000L);
-                    final Runnable open = new Runnable() {
-                        @Override
-                        public void run() {
-                            try {
-                                startActivity(intent);
-                            } catch (RuntimeException e) {
-                                Log.w(TAG, "cannot open the installer", e);
-                                uptime.event("導入画面を開けませんでした: " + e.getClass().getSimpleName());
-                                updatingUntilMs = 0;
-                                applyPolicy();
-                            }
-                        }
-                    };
-                    if (Kiosk.beginUpdate(CameraService.this) == KioskUpdateGate.Step.WIDEN) {
-                        uptime.event("キオスクを、更新の導入の間だけ開けます（最長 15 分）");
+                    try {
+                        startActivity(intent);
+                    } catch (RuntimeException e) {
+                        Log.w(TAG, "cannot open the installer", e);
+                        uptime.event("導入画面を開けませんでした: " + e.getClass().getSimpleName());
+                        updatingUntilMs = 0;
+                        applyPolicy();
                     }
-                    open.run();
                 }
             });
         }

@@ -13,13 +13,41 @@ public class KioskUpdateGateTest {
     private static final long T0 = 1_000_000_000_000L;
 
     @Test
-    public void kioskOnWidensForTheUpdate() {
-        assertEquals(KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true));
+    public void kioskOnWidensForTheUpdateFromAndroid6() {
+        for (int api : new int[] {23, 25, 27, 34}) {
+            assertEquals("api " + api, KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true, false, api));
+            // The restriction stays set during a release, so it still has to be lifted.
+            assertEquals("api " + api, KioskUpdateGate.Step.WIDEN, KioskUpdateGate.stepFor(true, true, api));
+        }
+    }
+
+    @Test
+    public void android5CannotInstallWhileLocked() {
+        // Lock task mode on 5.x holds one task, so the installer (another task) is refused: a person
+        // at the device has to release the kiosk with the PIN first.
+        assertEquals(KioskUpdateGate.Step.NEEDS_RELEASE, KioskUpdateGate.stepFor(true, false, 21));
+        assertEquals(KioskUpdateGate.Step.NEEDS_RELEASE, KioskUpdateGate.stepFor(true, false, 22));
+        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(true, true, 21));
     }
 
     @Test
     public void noKioskMeansNothingChanges() {
-        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false));
+        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false, false, 21));
+        assertEquals(KioskUpdateGate.Step.NONE, KioskUpdateGate.stepFor(false, false, 27));
+    }
+
+    @Test
+    public void onlyAndroid5LiftsTheInstallRestrictionForARelease() {
+        assertTrue(KioskUpdateGate.releaseLiftsInstallRestriction(21));
+        assertTrue(KioskUpdateGate.releaseLiftsInstallRestriction(22));
+        assertFalse(KioskUpdateGate.releaseLiftsInstallRestriction(23));
+    }
+
+    @Test
+    public void installersAreLookedUpWithTheSchemeTheyAccept() {
+        // Before Android 7 the system installer only declares file://.
+        assertTrue(KioskUpdateGate.probeUri(23, "me").startsWith("file://"));
+        assertTrue(KioskUpdateGate.probeUri(24, "me").startsWith("content://me.updates/"));
     }
 
     @Test
