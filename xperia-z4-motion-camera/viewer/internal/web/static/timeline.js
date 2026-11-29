@@ -1,0 +1,109 @@
+// Pure timeline helpers (no DOM): used by the screen and tested in Node and in the browser.
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.Z4T = factory();
+}(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  var UNKNOWN_MS = 60000; // length assumed for a recording whose duration the camera does not know
+  var FLAG_CAM = 1, FLAG_PC = 2, FLAG_REC = 4;
+
+  // A timeline entry is [start, dur, flags, name, size], sorted by start.
+  function effDur(e) { return e[1] < 0 ? UNKNOWN_MS : e[1]; }
+  function endOf(e) { return e[0] + effDur(e); }
+
+  // index of the first entry whose start is > t
+  function upperBound(list, t) {
+    var lo = 0, hi = list.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (list[mid][0] <= t) lo = mid + 1; else hi = mid; }
+    return lo;
+  }
+
+  // The entry that contains time t (latest start wins when two overlap), or null.
+  function covering(list, t) {
+    var i = upperBound(list, t) - 1;
+    for (var k = 0; k < 4 && i >= 0; k++, i--) if (t < endOf(list[i])) return list[i];
+    return null;
+  }
+
+  // The next entry starting after t, or null.
+  function nextAfter(list, t) {
+    var i = upperBound(list, t);
+    return i < list.length ? list[i] : null;
+  }
+
+  // The following `n` entries after entry e (for read-ahead).
+  function following(list, e, n) {
+    var i = upperBound(list, e[0]);
+    return list.slice(i, i + n);
+  }
+
+  // Entries overlapping [a,b]: binary search for the first candidate, then walk (draws only what is visible).
+  function visible(list, a, b) {
+    var out = [];
+    var i = Math.max(0, upperBound(list, a) - 4);
+    for (; i < list.length && list[i][0] < b; i++) if (endOf(list[i]) > a) out.push(list[i]);
+    return out;
+  }
+
+  // Merge visible entries into pixel segments: [x0, x1, flags, count, firstEntry]. Entries that touch the
+  // same pixel columns and have the same flags collapse into one segment, so thousands of entries stay cheap.
+  function segments(list, a, b, width) {
+    var span = b - a, out = [], last = null;
+    var vis = visible(list, a, b);
+    for (var i = 0; i < vis.length; i++) {
+      var e = vis[i];
+      var x0 = (Math.max(e[0], a) - a) / span * width;
+      var x1 = (Math.min(endOf(e), b) - a) / span * width;
+      if (x1 - x0 < 1) x1 = x0 + 1;
+      var f = e[2] & 3;
+      if (last && last[2] === f && x0 <= last[1] + 0.5) { if (x1 > last[1]) last[1] = x1; last[3]++; }
+      else { last = [x0, x1, f, 1, e]; out.push(last); }
+    }
+    return out;
+  }
+
+  // Seconds into the recording for time t.
+  function offsetSec(e, t) { return (t - e[0]) / 1000; }
+
+  // Drift handling for one <video>: returns {seek: seconds|null, rate: number}.
+  // Small drift is absorbed by a slightly faster/slower playbackRate, large drift by a seek.
+  function syncAction(cur, want, playing) {
+    var diff = cur - want; // >0: video is ahead of the clock
+    var ad = Math.abs(diff);
+    if (!playing) return { seek: ad > 0.04 ? want : null, rate: 1 };
+    if (ad > 0.6) return { seek: want, rate: 1 };
+    if (ad > 0.12) return { seek: null, rate: Math.max(0.85, Math.min(1.15, 1 - diff * 0.6)) };
+    return { seek: null, rate: 1 };
+  }
+
+  var STEPS = [1, 5, 10, 15, 30, 60, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800, 604800].map(function (s) { return s * 1000; });
+  // Tick spacing (ms) giving about one label per 110 px.
+  function tickStep(span, width) {
+    var want = span / Math.max(1, width / 110);
+    for (var i = 0; i < STEPS.length; i++) if (STEPS[i] >= want) return STEPS[i];
+    return STEPS[STEPS.length - 1];
+  }
+
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  var DOW = ['日', '月', '火', '水', '木', '金', '土'];
+  function fmtClock(t, sec) { var d = new Date(t); return p2(d.getHours()) + ':' + p2(d.getMinutes()) + (sec ? ':' + p2(d.getSeconds()) : ''); }
+  function fmtDate(t) { var d = new Date(t); return d.getFullYear() + '/' + p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + '（' + DOW[d.getDay()] + '）'; }
+  function fmtFull(t) { return fmtDate(t) + ' ' + fmtClock(t, true); }
+  function fmtDur(ms) {
+    if (ms < 0) return '長さ不明';
+    var s = Math.round(ms / 1000), m = Math.floor(s / 60);
+    return m > 0 ? m + '分' + p2(s % 60) + '秒' : s + '秒';
+  }
+  function fmtBytes(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(2) + ' GB';
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + ' MB';
+    if (n >= 1e3) return Math.round(n / 1e3) + ' kB';
+    return n + ' B';
+  }
+  // value for <input type="datetime-local"> in local time
+  function toLocalInput(t) { var d = new Date(t); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
+
+  return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, nextAfter: nextAfter,
+    following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, tickStep: tickStep,
+    fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes, toLocalInput: toLocalInput };
+}));

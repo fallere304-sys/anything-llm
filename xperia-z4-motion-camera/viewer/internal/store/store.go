@@ -4,6 +4,7 @@ package store
 
 import (
 	"database/sql"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,13 +37,14 @@ func (r Rec) EffDur() int64 {
 
 // Store wraps the database.
 type Store struct {
+	wmu     sync.Mutex // one writer at a time: avoids SQLITE_BUSY when several cameras update at once
 	db      *sql.DB
 	version atomic.Int64
 }
 
 // Open opens (and creates) the index at path.
 func Open(path string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", "file:"+path+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +60,7 @@ func Open(path string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db}
-	s.version.Store(time.Now().UnixNano())
+	s.version.Store(time.Now().UnixMilli()) // small enough for JSON numbers in JavaScript (2^53)
 	return s, nil
 }
 
@@ -81,6 +83,8 @@ type Listed struct {
 // entries that the camera no longer lists are marked "not on camera", and rows that are neither on
 // the camera nor archived are dropped. It returns true when something changed.
 func (s *Store) ApplyListing(cam string, list []Listed, now int64) (bool, error) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
@@ -233,6 +237,8 @@ func (s *Store) NeedArchive(cam string, since int64) ([]Rec, error) {
 
 // SetArchived marks a local copy as present (size>0) or gone. A learned duration is stored too.
 func (s *Store) SetArchived(cam, name string, archived bool, size, dur int64) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	a := 0
 	if archived {
 		a = 1
@@ -247,6 +253,8 @@ func (s *Store) SetArchived(cam, name string, archived bool, size, dur int64) er
 
 // AddArchiveOnly inserts a recording that exists only as a local file (found when scanning the archive folder).
 func (s *Store) AddArchiveOnly(r Rec) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	_, err := s.db.Exec(`INSERT INTO recordings(cam,name,start,dur,size,on_cam,archived,arch_size,seen) VALUES(?,?,?,?,?,0,1,?,0)
 		ON CONFLICT(cam,name) DO UPDATE SET archived=1, arch_size=?`, r.Cam, r.Name, r.Start, r.Dur, r.ArchSize, r.ArchSize, r.ArchSize)
 	if err == nil {
@@ -257,6 +265,8 @@ func (s *Store) AddArchiveOnly(r Rec) error {
 
 // MarkGoneFromCamera records that the camera deleted the recordings (done by our own bulk delete).
 func (s *Store) MarkGoneFromCamera(cam string, names []string) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	for _, n := range names {
 		if _, err := s.db.Exec(`UPDATE recordings SET on_cam=0 WHERE cam=? AND name=?`, cam, n); err != nil {
 			return err
@@ -287,6 +297,8 @@ func (s *Store) Counts() (total, onCam, archived int, archBytes int64, err error
 
 // PruneCameras removes rows of cameras that no longer exist (archive-less rows only).
 func (s *Store) PruneCameras(keep []string) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	rows, err := s.db.Query(`SELECT DISTINCT cam FROM recordings`)
 	if err != nil {
 		return err

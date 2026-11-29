@@ -1,1 +1,76 @@
-<!doctype html>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Z4 ビューア</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <h1>Z4 ビューア</h1>
+  <span id="chips"></span>
+  <span class="grow"></span>
+  <button id="btnBulk" class="btn" title="録画をまとめて削除します">録画の一括削除</button>
+  <button id="btnSettings" class="btn" title="設定（家の中からのみ）">設定</button>
+  <button id="btnLogout" class="btn" hidden>ログアウト</button>
+</header>
+
+<main>
+  <section id="cams" aria-label="カメラの映像"></section>
+
+  <section id="controls">
+    <div class="group">
+      <button id="btnPlay" class="btn primary" title="スペースキー">再生</button>
+      <button id="btnBack" class="btn" title="左キー（Shift で 1 分）">−10秒</button>
+      <button id="btnFwd" class="btn" title="右キー（Shift で 1 分）">+10秒</button>
+      <button id="btnLive" class="btn live" title="いまの映像に戻る（Lキー）">● ライブ</button>
+    </div>
+    <div id="clock" aria-live="off"><span id="clockDate"></span> <b id="clockTime"></b> <span id="modeBadge" class="badge"></span></div>
+    <div class="group" id="zoomBtns">
+      <button class="btn zoom" data-span="3600000">1時間</button>
+      <button class="btn zoom" data-span="21600000">6時間</button>
+      <button class="btn zoom" data-span="86400000">24時間</button>
+      <button class="btn zoom" data-span="604800000">7日</button>
+    </div>
+    <div class="group">
+      <button id="btnPageL" class="btn" title="表示範囲を左へ">◀</button>
+      <button id="btnPageR" class="btn" title="表示範囲を右へ">▶</button>
+      <input id="jump" type="datetime-local" aria-label="日時を指定して移動">
+      <button id="btnJump" class="btn">移動</button>
+      <button id="btnSelect" class="btn" title="タイムラインをドラッグして範囲を選びます">範囲を選ぶ</button>
+    </div>
+  </section>
+
+  <section id="tlWrap">
+    <canvas id="tl" aria-label="タイムライン（バーは録画がある時間帯）"></canvas>
+    <div id="tip" hidden></div>
+  </section>
+  <div id="legend">
+    <span><i class="sw onlycam"></i>カメラ上</span>
+    <span><i class="sw both"></i>カメラ上＋パソコンに保存済み</span>
+    <span><i class="sw pc"></i>パソコンに保存済み（カメラからは削除済み）</span>
+    <span><i class="sw rec"></i>録画中</span>
+    <span class="hint">ドラッグ／クリックで時刻を移動・ホイールで左右・Ctrl＋ホイールで拡大縮小・上の目盛りをドラッグで表示範囲を移動</span>
+  </div>
+</main>
+
+<div id="toast" role="status" hidden></div>
+
+<dialog id="dlgLogin">
+  <form method="dialog" id="loginForm">
+    <h2>ログイン</h2>
+    <p>外出先からのアクセスにはパスワードが必要です。</p>
+    <input id="pw" type="password" autocomplete="current-password" placeholder="パスワード" required>
+    <p id="loginErr" class="err"></p>
+    <button class="btn primary" id="btnLogin" type="submit">ログイン</button>
+  </form>
+</dialog>
+
+<dialog id="dlgSettings"></dialog>
+<dialog id="dlgBulk"></dialog>
+
+<script src="timeline.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

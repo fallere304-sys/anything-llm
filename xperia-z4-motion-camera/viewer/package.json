@@ -1,0 +1,1 @@
+{"private": true, "type": "commonjs", "description": "Only marks the e2e/ and static/ scripts as CommonJS for Node; the viewer itself is a Go program."}

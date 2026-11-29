@@ -41,7 +41,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Live    bool           `json:"liveConnected"`
 		Recs    int            `json:"recs"`
 	}
-	var cams []camOut
+	cams := []camOut{}
 	for _, cs := range s.camList() {
 		cs.mu.Lock()
 		o := camOut{ID: cs.cam.ID, Name: cs.cam.Name, Conn: cs.conn, Err: cs.lastErr, Recs: cs.recCount}
@@ -496,7 +496,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	c := s.cfg.Get()
 	out := map[string]any{
 		"port": c.Port, "bind": c.Bind, "pollSeconds": c.PollSeconds, "cameraUtcOffsetMinutes": c.CameraUTCOffset,
-		"lanPassword": c.LANPassword, "cameras": c.Cameras,
+		"lanPassword": c.LANPassword, "cameras": append([]config.Camera{}, c.Cameras...),
 		"external": map[string]any{"enabled": c.External.Enabled, "domain": c.External.Domain, "port": c.External.Port,
 			"tokenSet": c.External.Token != "", "passwordSet": c.External.PasswordHash != "", "ipCheckUrl": c.External.IPCheckURL},
 		"archive":  c.Archive,

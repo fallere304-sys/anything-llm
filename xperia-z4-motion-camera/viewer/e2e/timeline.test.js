@@ -1,0 +1,75 @@
+// Node unit tests for the pure timeline helpers: node e2e/timeline.test.js
+const assert = require('assert');
+const T = require('../internal/web/static/timeline.js');
+let n = 0;
+function t(name, f) { f(); n++; console.log('ok -', name); }
+
+const mk = (start, dur, flags = 1) => [start, dur, flags, 'n' + start, 100];
+const list = [mk(0, 10000), mk(10000, 10000), mk(30000, 5000), mk(40000, -1)];
+
+t('covering finds the entry containing t', () => {
+  assert.strictEqual(T.covering(list, 5000)[0], 0);
+  assert.strictEqual(T.covering(list, 10000)[0], 10000); // boundary belongs to the next recording
+  assert.strictEqual(T.covering(list, 19999)[0], 10000);
+});
+t('covering returns null in a gap (black screen)', () => {
+  assert.strictEqual(T.covering(list, 25000), null);
+  assert.strictEqual(T.covering(list, 36000), null);
+  assert.strictEqual(T.covering(list, -5), null);
+});
+t('unknown duration still covers 60 s', () => {
+  assert.strictEqual(T.covering(list, 40000 + 59000)[0], 40000);
+  assert.strictEqual(T.covering(list, 40000 + 61000), null);
+});
+t('nextAfter and following', () => {
+  assert.strictEqual(T.nextAfter(list, 20000)[0], 30000);
+  assert.strictEqual(T.nextAfter(list, 40000), null);
+  assert.deepStrictEqual(T.following(list, list[0], 2).map(e => e[0]), [10000, 30000]);
+});
+t('visible returns only entries overlapping the window', () => {
+  assert.deepStrictEqual(T.visible(list, 12000, 31000).map(e => e[0]), [10000, 30000]);
+  assert.deepStrictEqual(T.visible(list, 100000, 200000), []);
+});
+t('long recording that started before the window is visible', () => {
+  const l = [mk(0, 3600000), mk(3600000, 1000)];
+  assert.strictEqual(T.visible(l, 1800000, 1900000).length, 1);
+});
+t('segments merge thousands of entries into few pixel runs', () => {
+  const big = [];
+  for (let i = 0; i < 5000; i++) big.push(mk(i * 60000, 59000));
+  const day = 86400000;
+  const segs = T.segments(big, 0, 7 * day, 1000);
+  assert.ok(segs.length <= 1000, 'segments ' + segs.length);
+  const t0 = process.hrtime.bigint();
+  for (let k = 0; k < 100; k++) T.segments(big, 0, 7 * day, 1000);
+  const ms = Number(process.hrtime.bigint() - t0) / 1e6 / 100;
+  assert.ok(ms < 20, 'segments take ' + ms + ' ms');
+  const hour = T.segments(big, 0, 3600000, 1000); // 1 s gaps are < 1 px: one bar
+  assert.strictEqual(hour.length, 1);
+  const few = T.segments(big, 0, 360000, 1000); // 6 min: gaps are visible
+  assert.ok(few.length >= 5 && few.length <= 7, 'few ' + few.length);
+});
+t('segments keep flag changes apart', () => {
+  const l = [mk(0, 1000, 1), mk(1000, 1000, 2)];
+  assert.strictEqual(T.segments(l, 0, 2000, 200).length, 2);
+});
+t('syncAction: seek on big drift, rate on small, none when close', () => {
+  assert.deepStrictEqual(T.syncAction(10, 10.02, true), { seek: null, rate: 1 });
+  assert.strictEqual(T.syncAction(10, 12, true).seek, 12);
+  const slow = T.syncAction(10.3, 10, true); // ahead: slow down
+  assert.ok(slow.seek === null && slow.rate < 1);
+  const fast = T.syncAction(9.7, 10, true); // behind: speed up
+  assert.ok(fast.rate > 1);
+  assert.strictEqual(T.syncAction(3, 10, false).seek, 10);
+  assert.strictEqual(T.syncAction(10, 10.01, false).seek, null);
+});
+t('tickStep gives readable spacing', () => {
+  assert.strictEqual(T.tickStep(3600000, 1100), 600000);
+  assert.strictEqual(T.tickStep(7 * 86400000, 1100), 86400000);
+});
+t('formatting', () => {
+  assert.strictEqual(T.fmtDur(185000), '3分05秒');
+  assert.strictEqual(T.fmtDur(-1), '長さ不明');
+  assert.strictEqual(T.fmtBytes(18000000), '18.0 MB');
+});
+console.log(n + ' tests passed');
