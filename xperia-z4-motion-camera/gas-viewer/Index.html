@@ -42,6 +42,8 @@
   li { display: flex; align-items: center; gap: 10px; padding: 10px 4px; border-bottom: 1px solid #2a2a2a; }
   li.checked { background: #1a2238; }
   li.playing { background: #16301c; border-left: 4px solid #4caf50; }
+  /* Room below the last row, so any row (even the oldest) can be scrolled up to the top, right under the player. */
+  #list.hasplaying::after { content: ''; display: block; height: 58vh; }
   /* The list scrolls by itself, so the video being played can sit right under the player. */
   #list { position: relative; max-height: 58vh; min-height: 120px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; border-bottom: 1px solid #2a2a2a; }
   .nowtag { color: #81c784; font-size: 12px; font-weight: bold; }
@@ -346,6 +348,7 @@
       listEl.appendChild(li);
     });
     updateToolbar();
+    listEl.className = playing ? 'hasplaying' : '';
     listEl.scrollTop = keepScroll;
     loadThumbs();
   }
