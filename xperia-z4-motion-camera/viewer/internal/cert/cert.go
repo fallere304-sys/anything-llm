@@ -363,8 +363,8 @@ func (m *Manager) Obtain(ctx context.Context) error {
 			return fmt.Errorf("ドメインの確認に失敗しました: %w", err)
 		}
 	}
-	order, err = cl.WaitOrder(ctx, order.URI)
-	if err != nil {
+	finalize := order.FinalizeURL
+	if _, err = cl.WaitOrder(ctx, order.URI); err != nil {
 		return err
 	}
 	certKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -375,9 +375,17 @@ func (m *Manager) Obtain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	chain, _, err := cl.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
+	chain, _, err := cl.CreateOrderCert(ctx, finalize, csr, true)
 	if err != nil {
-		return fmt.Errorf("証明書を受け取れません: %w", err)
+		// Some servers (Pebble) answer the finalize request without a Location header, which the
+		// helper needs for polling. The order was still finalized: poll it by its own URL.
+		o, werr := cl.WaitOrder(ctx, order.URI)
+		if werr != nil || o.CertURL == "" {
+			return fmt.Errorf("証明書を受け取れません: %w", err)
+		}
+		if chain, err = cl.FetchCert(ctx, o.CertURL, true); err != nil {
+			return fmt.Errorf("証明書を受け取れません: %w", err)
+		}
 	}
 	var pemBytes []byte
 	for _, der := range chain {
