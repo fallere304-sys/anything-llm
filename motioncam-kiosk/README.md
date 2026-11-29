@@ -59,7 +59,7 @@
 
 端末のブラウザで次の URL を開くとダウンロードできます。
 
-https://github.com/fallere304-sys/anything-llm/raw/claude/xperia-z4-motion-camera-7x4wet/motioncam-kiosk/release/motioncam-kiosk-1.13.apk
+https://github.com/fallere304-sys/anything-llm/raw/claude/xperia-z4-motion-camera-7x4wet/motioncam-kiosk/release/motioncam-kiosk-1.15.apk
 
 1. 「設定 > セキュリティ > 提供元不明のアプリ」をオンにします。
 2. ダウンロードした APK を開いてインストールします。
@@ -463,7 +463,7 @@ EXTERNAL_HOST=203.0.113.5 APK_NAME=/安全な場所/motioncam-kiosk-home.apk ./b
 
 ### 手順（完全版・adb）
 
-1. 更新します。`adb install -r motioncam-kiosk-1.13.apk`。「署名が違う」と出たときは、アンインストールすると録画と設定が消えるので、そこで止めてください（上のダウンロードの注意を参照）。
+1. 更新します。`adb install -r motioncam-kiosk-1.15.apk`。上書きすると監視が一度止まるので、続けてアプリを起動します。「署名が違う」と出たときは、アンインストールすると録画と設定が消えるので、そこで止めてください（上のダウンロードの注意を参照）。
 2. 端末の Google アカウントを確認します。`adb shell dumpsys account`。**端末にアカウントが入っていると `dpm set-device-owner` は失敗します**（`Not allowed to set the device owner because there are already some accounts on the device`）。
 3. 端末の「設定 > アカウント」から Google アカウントを**一時的に削除**します。削除しても Google 側のデータ（メール・写真・連絡先など）は消えません。あとで同じアカウントを入れ直せば、同期し直されます。
 4. このアプリをデバイスオーナーにします。
