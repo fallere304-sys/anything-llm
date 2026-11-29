@@ -617,3 +617,70 @@ func TestMonitoringToggleRelayed(t *testing.T) {
 		t.Fatalf("独自ヘッダなし: %d", w.Code)
 	}
 }
+
+func TestHostHeaderRebindingRefused(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	for host, want := range map[string]int{
+		"192.168.10.2:8765": 200, "localhost:8765": 200, "mypc:8765": 200, "pc.local": 200, "[::1]:8765": 200,
+		"evil.example.com": 400, "evil.example.com:8765": 400, "192.168.10.2.evil.example": 400,
+	} {
+		w := e.do("GET", "/api/state", "", map[string]string{"Host": host}, nil)
+		if w.Code != want {
+			t.Errorf("Host %s: %d (期待 %d)", host, w.Code, want)
+		}
+	}
+}
+
+func TestRelayAllowlistMethodsAndPaths(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	cases := []struct {
+		method, path string
+		want         int
+	}{
+		{"POST", "/api/cam/cam1/rec/20260101_000000.mp4", 405}, // read-only route
+		{"GET", "/api/cam/cam1/delete", 404},                   // camera delete is never relayed
+		{"POST", "/api/cam/cam1/api/delete", 404},
+		{"GET", "/api/cam/cam1/api/settings", 404},
+		{"GET", "/api/cam/cam1/rec/20260101_000000.mp4/../../x", 404},
+		{"GET", "/api/cam/cam1/rec/20260101_000000.MP4", 400},
+		{"GET", "/api/cam/cam1/rec/20260101_000000.mp4%00", 400},
+		{"GET", "/api/cam/cam1/thumb/..%2f..%2fapi%2fdelete", 400},
+		{"GET", "/api/cam/cam1/live/extra", 404},
+	}
+	for _, c := range cases {
+		hd := map[string]string{}
+		if c.method == "POST" {
+			hd = act
+		}
+		w := e.do(c.method, c.path, "", hd, nil)
+		if w.Code != c.want && !(c.want == 404 && (w.Code == 301 || w.Code == 405)) {
+			t.Errorf("%s %s -> %d (期待 %d)", c.method, c.path, w.Code, c.want)
+		}
+	}
+	// monitoring accepts only a JSON boolean and needs the custom header
+	if w := e.do("POST", "/api/cam/cam1/monitoring", "", nil, map[string]any{"on": true}); w.Code != 403 {
+		t.Errorf("ヘッダなしの監視切替: %d", w.Code)
+	}
+	if w := e.do("POST", "/api/cam/cam1/monitoring", "", act, map[string]any{"on": "maybe"}); w.Code != 400 {
+		t.Errorf("不正な値の監視切替: %d", w.Code)
+	}
+	if w := e.do("GET", "/api/cam/cam1/monitoring", "", nil, nil); w.Code != 405 && w.Code != 404 {
+		t.Errorf("GET の監視切替: %d", w.Code)
+	}
+}
+
+func TestExternalSettingsAndBulkNeedLoginAndOrigin(t *testing.T) {
+	e := newEnv(t, envOpt{extPw: "correct horse"})
+	tlsH := e.s.Handler(true)
+	ext := "203.0.113.9:4000"
+	for _, p := range []string{"/api/bulk/preview", "/api/bulk/delete", "/api/settings", "/api/prefetch"} {
+		if w := e.doWith(tlsH, "POST", p, ext, act, map[string]any{}); w.Code != 401 && w.Code != 403 {
+			t.Errorf("未ログインの外部から %s: %d", p, w.Code)
+		}
+	}
+	// the external Host must be our own domain once one is configured
+	w := e.doWith(tlsH, "GET", "/", ext, map[string]string{"Host": "attacker.example.net"}, nil)
+	if w.Code != 400 {
+		t.Errorf("他のドメイン名での接続: %d", w.Code)
+	}
+}

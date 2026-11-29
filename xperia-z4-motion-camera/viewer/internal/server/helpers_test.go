@@ -150,6 +150,10 @@ func (e *env) doWith(h http.Handler, method, path, remote string, hdr map[string
 		remote = "192.168.10.50:5555"
 	}
 	r.RemoteAddr = remote
+	r.Host = "192.168.10.2:8765"
+	if h, ok := hdr["Host"]; ok {
+		r.Host = h
+	}
 	for k, v := range hdr {
 		r.Header.Set(k, v)
 	}

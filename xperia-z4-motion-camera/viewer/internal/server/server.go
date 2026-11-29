@@ -205,7 +205,7 @@ func (s *Server) Handler(viaTLS bool) http.Handler {
 	api("POST /api/settings", s.handleSettingsPost, apiOpts{post: true, lanOnly: true})
 	api("POST /api/settings/test-camera", s.handleTestCamera, apiOpts{post: true, lanOnly: true})
 	api("POST /api/cert/retry", s.handleCertRetry, apiOpts{post: true, lanOnly: true})
-	return secure(mux, viaTLS)
+	return s.secure(mux, viaTLS)
 }
 
 type apiOpts struct {
@@ -214,7 +214,7 @@ type apiOpts struct {
 	lanOnly bool // settings are never changed over the Internet
 }
 
-func secure(h http.Handler, tls bool) http.Handler {
+func (s *Server) secure(h http.Handler, tls bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hd := w.Header()
 		hd.Set("X-Content-Type-Options", "nosniff")
@@ -237,8 +237,34 @@ func secure(h http.Handler, tls bool) http.Handler {
 			io.WriteString(w, "外部からは HTTPS のポートをご利用ください。\n")
 			return
 		}
+		if !s.hostOK(r) {
+			http.Error(w, "Host が正しくありません", http.StatusBadRequest)
+			return
+		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// hostOK blocks DNS rebinding: the Host header must be an IP address, a short or local name, or the
+// configured external domain. A page on another domain that is re-pointed at the LAN is refused.
+func (s *Server) hostOK(r *http.Request) bool {
+	h := strings.ToLower(r.Host)
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	h = strings.Trim(h, "[]")
+	if net.ParseIP(h) != nil || !strings.Contains(h, ".") {
+		return true
+	}
+	if d := strings.ToLower(s.cfg.Get().External.Domain); d != "" && h == d {
+		return true
+	}
+	for _, suf := range []string{".local", ".lan", ".home.arpa", ".internal"} {
+		if strings.HasSuffix(h, suf) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) guard(viaTLS bool, o apiOpts, h http.HandlerFunc) http.HandlerFunc {

@@ -88,6 +88,11 @@ cgo を使いません。DLL は不要です（SQLite は純 Go の `modernc.org
 - ポート・外部公開の設定を変えたときは、再起動が必要です。
 - 外部公開の HTTPS は、ルーターが MAP-E で外部から入れるポートを使う前提です。ほかの利用者と共有するグローバル IP の場合、そのポートが使えるかは契約・ルーター次第です。
 
+## 安全面の補足
+
+- **名前の偽装（DNS リバインディング）対策**: `Host` が IP・短い名前（`mypc`）・`.local` などの家の中の名前・設定した外部ドメインのどれでもない接続は、LAN でも拒否します（家の外のページから家の中のビューアを読み出されないため）。
+- 中継するのは許可した経路だけです（`/api/cam/<id>/` の `rec/`・`thumb/`・`live`・`snapshot`・`monitoring`）。録画名は `yyyyMMdd_HHmmss(_n).mp4` の形だけ受け付け、任意の URL は中継しません。カメラの削除 API は中継せず、削除は一括削除（対象を実行時に再選択し、確認時の件数・容量と一致したときだけ実行。録画中の1件は常に除外）だけです。
+
 ## 開発者向け
 
 - 構成: `main.go`（起動）／`internal/config`（設定・パスワード）／`internal/camera`（カメラ API・SSRF 対策）／`internal/store`（SQLite の索引）／`internal/media`（先読みキャッシュ・ライブの分配）／`internal/server`（HTTP・認証・索引の更新・保存・一括削除）／`internal/cert`（DuckDNS・ACME）／`internal/web`（画面。ビルド工程なしの HTML/JS/CSS を `embed`）／`internal/mockcam`・`tools/mockcam`（模擬カメラ）／`e2e`（ブラウザ試験）。
