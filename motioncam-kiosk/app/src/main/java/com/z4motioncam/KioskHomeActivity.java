@@ -4,7 +4,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -16,6 +19,24 @@ import android.widget.LinearLayout;
  * as a launcher choice.
  */
 public class KioskHomeActivity extends Activity {
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    /**
+     * Left untouched, the switch screen gives way to the dark status screen. The device may never turn
+     * its screen off while charging, so without this a restart at night would leave it lit.
+     */
+    private final Runnable toDarkCamera = new Runnable() {
+        @Override
+        public void run() {
+            startActivity(new Intent(KioskHomeActivity.this, MainActivity.class)
+                    .putExtra(MainActivity.EXTRA_START_DARK, true));
+        }
+    };
+
+    private void restartIdleTimer() {
+        ui.removeCallbacks(toDarkCamera);
+        ui.postDelayed(toDarkCamera, AppSettings.DIM_TIMEOUT_MS);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -64,6 +85,19 @@ public class KioskHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Kiosk.enterIfNeeded(this);
+        restartIdleTimer();
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(toDarkCamera);
+        super.onPause();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        restartIdleTimer();
+        return super.dispatchTouchEvent(ev);
     }
 
     @Override
