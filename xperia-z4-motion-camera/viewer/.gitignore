@@ -1,0 +1,6 @@
+# build outputs and local data never go into the repository
+*.exe
+/z4viewer
+/data/
+/config.json
+/e2e/shots/
