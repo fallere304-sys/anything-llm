@@ -817,13 +817,22 @@
       show(paused, false); // the "live stopped" message is not relevant while off
     }
   }
-  function setMonitoring(on) {
-    if (!on && !window.confirm('監視をオフにしますか？\nカメラを止め、動体検知・録画・ライブ映像も止まります。\n端末の画面は暗いまま待機し、この画面からいつでもオンに戻せます。')) return;
+  function setMonitoring(on, pin) {
+    if (pin === undefined && !on && !window.confirm('監視をオフにしますか？\nカメラを止め、動体検知・録画・ライブ映像も止まります。\n端末の画面は暗いまま待機し、この画面からいつでもオンに戻せます。')) return;
     monToggle.disabled = true;
-    request('POST', '/api/monitoring', 'on=' + on, { 'Content-Type': 'application/x-www-form-urlencoded', 'X-MotionCam-Action': 'monitoring' },
-      function (err) {
+    request('POST', '/api/monitoring', 'on=' + on + (pin ? '&pin=' + encodeURIComponent(pin) : ''), { 'Content-Type': 'application/x-www-form-urlencoded', 'X-MotionCam-Action': 'monitoring' },
+      function (err, text) {
         monToggle.disabled = false;
-        if (err) { window.alert('切り替えられませんでした（' + err.message + '）'); return; }
+        if (err) {
+          var why = ''; try { why = JSON.parse(text).error; } catch (e) { /* not JSON */ }
+          if (why === 'pin_required' || why === 'pin_wrong') {
+            var entered = window.prompt((why === 'pin_wrong' ? '暗証番号が違います。\n' : '') + '監視の切り替えには、キオスクの暗証番号が必要です。');
+            if (entered) setMonitoring(on, entered);
+            return;
+          }
+          if (why === 'pin_locked') { window.alert('暗証番号を続けて間違えたため、しばらく切り替えできません（15分後にもう一度）。'); return; }
+          window.alert('切り替えられませんでした（' + err.message + '）'); return;
+        }
         showMonitoring(on);
         setTimeout(loadStatus, 1500);
       });

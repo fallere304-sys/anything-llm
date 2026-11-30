@@ -187,6 +187,9 @@ func (c *Client) post(ctx context.Context, path, action, ctype, body string) ([]
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if resp.StatusCode == 401 || resp.StatusCode == 429 {
+		return nil, pinError(resp.StatusCode, b)
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("カメラの応答 %d", resp.StatusCode)
 	}
@@ -214,9 +217,42 @@ func (c *Client) Delete(ctx context.Context, names []string) (deleted, failed []
 	return r.Deleted, r.Failed, nil
 }
 
-// SetMonitoring turns motion monitoring on or off.
-func (c *Client) SetMonitoring(ctx context.Context, on bool) error {
-	_, err := c.post(ctx, "/api/monitoring", "monitoring", "application/x-www-form-urlencoded",
-		url.Values{"on": {fmt.Sprint(on)}}.Encode())
+// PinError is the camera's refusal to switch monitoring without (or with a wrong) kiosk PIN:
+// Code is pin_required, pin_wrong (HTTP 401) or pin_locked (HTTP 429, after repeated wrong PINs).
+type PinError struct {
+	Code   string
+	Status int
+}
+
+func (e *PinError) Error() string { return e.Code }
+
+func pinError(status int, body []byte) *PinError {
+	var v struct{ Error string }
+	_ = json.Unmarshal(body, &v)
+	code := v.Error
+	switch code {
+	case "pin_required", "pin_wrong", "pin_locked":
+	default:
+		code = "pin_required"
+		if status == 429 {
+			code = "pin_locked"
+		}
+	}
+	if code == "pin_locked" {
+		status = 429
+	} else {
+		status = 401
+	}
+	return &PinError{Code: code, Status: status}
+}
+
+// SetMonitoring turns motion monitoring on or off. A camera whose kiosk is on needs its PIN (pin): without
+// it, or with a wrong one, the error is a *PinError. The PIN is only passed through; it is never stored or logged.
+func (c *Client) SetMonitoring(ctx context.Context, on bool, pin string) error {
+	v := url.Values{"on": {fmt.Sprint(on)}}
+	if pin != "" {
+		v.Set("pin", pin)
+	}
+	_, err := c.post(ctx, "/api/monitoring", "monitoring", "application/x-www-form-urlencoded", v.Encode())
 	return err
 }

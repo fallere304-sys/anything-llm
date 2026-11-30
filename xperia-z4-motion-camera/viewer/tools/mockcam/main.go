@@ -3,7 +3,7 @@
 //
 //	mockcam -media DIR -base 18081 -n 3 -ctl 18099 -many 0
 //
-// Control (HTTP on -ctl): /down/N /up/N /remove/N/NAME /state/N/STATE /names/N /hits/N /streams/N /add/N/NAME/CLIP/DURMS
+// Control (HTTP on -ctl): /down/N /up/N /remove/N/NAME /state/N/STATE /pin/N/PIN /pintries/N /names/N /hits/N /streams/N /add/N/NAME/CLIP/DURMS
 package main
 
 import (
@@ -100,6 +100,11 @@ func main() {
 			c.Remove(p[2])
 		case "state":
 			c.SetState(p[2])
+		case "pin":
+			c.SetPin(p[2])
+		case "pintries":
+			fmt.Fprintln(w, c.PinTries())
+			return
 		case "names":
 			fmt.Fprintln(w, strings.Join(c.Names(), "\n"))
 			return

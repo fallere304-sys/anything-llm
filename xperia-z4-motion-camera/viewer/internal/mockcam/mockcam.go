@@ -40,6 +40,10 @@ type Camera struct {
 	maxStreams int
 	rangeReqs  int
 	ctype      string
+	pin        string // when set, /api/monitoring needs pin=... (a kiosk camera)
+	pinFails   int
+	pinLocked  time.Time
+	pinTries   int
 }
 
 // New returns a camera whose stream is drawn in color c.
@@ -50,6 +54,19 @@ func New(c color.RGBA) *Camera {
 
 // SetContentType makes /rec answer with another type (WebM for Chromium in the browser checks).
 func (c *Camera) SetContentType(t string) { c.mu.Lock(); c.ctype = t; c.mu.Unlock() }
+
+// SetPin makes monitoring switches need this PIN, like a camera whose kiosk is on: 401 pin_required /
+// pin_wrong, and 429 pin_locked for 15 minutes after 5 wrong tries.
+func (c *Camera) SetPin(pin string) {
+	c.mu.Lock()
+	c.pin = pin
+	c.pinFails = 0
+	c.pinLocked = time.Time{}
+	c.mu.Unlock()
+}
+
+// PinTries counts the PIN checks that reached the camera (not the locked ones).
+func (c *Camera) PinTries() int { c.mu.Lock(); defer c.mu.Unlock(); return c.pinTries }
 
 // Add stores a recording.
 func (c *Camera) Add(name string, data []byte, durMs int64) {
@@ -179,6 +196,34 @@ func (c *Camera) Handler() http.Handler {
 			}
 			r.ParseForm()
 			c.mu.Lock()
+			if c.pin != "" {
+				given := r.Form.Get("pin")
+				fail := func(code string, status int) {
+					c.mu.Unlock()
+					w.Header().Set("Content-Type", "application/json; charset=utf-8")
+					w.WriteHeader(status)
+					fmt.Fprintf(w, `{"ok":false,"error":"%s"}`, code)
+				}
+				switch {
+				case time.Now().Before(c.pinLocked):
+					fail("pin_locked", 429)
+					return
+				case given == "":
+					fail("pin_required", 401)
+					return
+				case given != c.pin:
+					c.pinTries++
+					if c.pinFails++; c.pinFails >= 5 {
+						c.pinLocked = time.Now().Add(15 * time.Minute)
+						fail("pin_locked", 429)
+						return
+					}
+					fail("pin_wrong", 401)
+					return
+				}
+				c.pinTries++
+				c.pinFails = 0
+			}
 			c.monitoring = r.Form.Get("on") == "true"
 			m := c.monitoring
 			c.mu.Unlock()

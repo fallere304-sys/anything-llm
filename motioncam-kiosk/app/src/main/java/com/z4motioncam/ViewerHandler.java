@@ -419,8 +419,11 @@ final class ViewerHandler {
                 return;
             }
             try {
-                links.get(cam.id).setMonitoring(body.getBoolean("on"));
+                links.get(cam.id).setMonitoring(body.getBoolean("on"), body.optString("pin", ""));
                 sendJson(out, 200, "{\"ok\":true}");
+            } catch (PinException e) {
+                // The camera's reason is passed on as it is (pin_required / pin_wrong / pin_locked); the PIN itself is never kept or logged.
+                sendJson(out, e.http, "{\"ok\":false,\"error\":\"" + e.code + "\"}");
             } catch (IOException e) {
                 sendJson(out, 502, errorJson("カメラにつながりません: " + e.getMessage()));
             }

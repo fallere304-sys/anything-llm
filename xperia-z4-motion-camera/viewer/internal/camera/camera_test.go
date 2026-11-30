@@ -45,3 +45,23 @@ func TestClientRefusesPublicAddress(t *testing.T) {
 		t.Fatal("不正な録画名を受け付けました")
 	}
 }
+
+func TestPinErrorMapping(t *testing.T) {
+	for _, c := range []struct {
+		status int
+		body   string
+		code   string
+		out    int
+	}{
+		{401, `{"ok":false,"error":"pin_required"}`, "pin_required", 401},
+		{401, `{"ok":false,"error":"pin_wrong"}`, "pin_wrong", 401},
+		{429, `{"ok":false,"error":"pin_locked"}`, "pin_locked", 429},
+		{429, ``, "pin_locked", 429},
+		{401, `not json`, "pin_required", 401},
+	} {
+		e := pinError(c.status, []byte(c.body))
+		if e.Code != c.code || e.Status != c.out {
+			t.Errorf("%d %q -> %+v", c.status, c.body, e)
+		}
+	}
+}

@@ -140,8 +140,24 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 if (service == null) return;
-                service.setMonitoring(!service.monitoring());
-                updateMonitorButton();
+                final boolean next = !service.monitoring();
+                if (!Kiosk.enabled(MainActivity.this)) {
+                    service.setMonitoring(next);
+                    updateMonitorButton();
+                    return;
+                }
+                // Kiosk on: switching monitoring needs the kiosk PIN.
+                KioskUi.askPin(MainActivity.this, R.string.kiosk_pin_title, new KioskUi.Callback() {
+                    @Override
+                    public void ok() {
+                        if (service != null) service.setMonitoring(next);
+                        updateMonitorButton();
+                    }
+
+                    @Override
+                    public void cancel() {
+                    }
+                });
             }
         });
         updateButton = (Button) findViewById(R.id.btn_update);
@@ -151,25 +167,6 @@ public class MainActivity extends Activity {
                 showUpdateDialog();
             }
         });
-        findViewById(R.id.btn_stop).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // Quitting also stops the web server, so it cannot be restarted from a browser.
-                new AlertDialog.Builder(MainActivity.this)
-                        .setTitle(R.string.quit_title)
-                        .setMessage(R.string.quit_message)
-                        .setPositiveButton(R.string.quit_ok, new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d, int which) {
-                                stopService(new Intent(MainActivity.this, CameraService.class));
-                                finish();
-                            }
-                        })
-                        .setNegativeButton(R.string.cancel, null)
-                        .show();
-            }
-        });
-
         if (!needsCamera() || hasCameraPermission()) {
             startMonitoring();
         } else if (Build.VERSION.SDK_INT >= 23) {

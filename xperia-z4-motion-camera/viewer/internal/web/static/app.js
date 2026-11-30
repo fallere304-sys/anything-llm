@@ -64,7 +64,8 @@
     const r = await fetch(BASE + path, opt);
     let data = null;
     try { data = await r.json(); } catch (e) { /* not JSON */ }
-    if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('ログインが必要です'); }
+    const pinAnswer = data && typeof data.error === 'string' && data.error.indexOf('pin_') === 0; // a camera's PIN refusal is not a login problem
+    if (r.status === 401 && path !== '/api/login' && !pinAnswer) { showLogin(); throw new Error('ログインが必要です'); }
     if (!r.ok) { const e = new Error((data && data.error) || ('エラー ' + r.status)); e.status = r.status; throw e; }
     return data;
   }
@@ -194,10 +195,42 @@
     }
   }
 
+  // Asks for the camera's kiosk PIN. It lives only in this dialog's input and in the request that carries it:
+  // never in storage, the URL or the screen state, and the field is cleared when the dialog closes.
+  function askPin(camName, note) {
+    return new Promise((resolve) => {
+      const d = h('dialog', { id: 'dlgPin' });
+      const input = h('input', { type: 'password', inputmode: 'numeric', autocomplete: 'off', 'aria-label': '暗証番号', placeholder: '暗証番号' });
+      const done = (v) => { input.value = ''; d.close(); d.remove(); resolve(v); };
+      d.append(h('h2', { text: '暗証番号が必要です' }), h('p', { text: camName + ' の監視を切り替えるには、カメラ側のキオスクの暗証番号が必要です。' }),
+        note ? h('p', { class: 'err', text: note }) : null, input,
+        h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', text: 'キャンセル', onclick: () => done(null) }),
+          h('button', { class: 'btn primary', type: 'button', text: '送信', onclick: () => done(input.value || null) })));
+      input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); done(input.value || null); } });
+      d.addEventListener('cancel', () => done(null));
+      document.body.append(d); d.showModal(); input.focus();
+    });
+  }
+
   async function toggleMonitoring(p) {
     const c = S.cams.find((x) => x.id === p.id); const on = !(c.status && c.status.monitoring !== false);
-    try { await api('/api/cam/' + p.id + '/monitoring', { on }); toast(c.name + ': 監視を' + (on ? 'オン' : 'オフ') + 'にしました'); setTimeout(pollState, 600); }
-    catch (e) { toast(e.message, true); }
+    let pin = null, note = '';
+    for (let tries = 0; tries < 6; tries++) {
+      try {
+        await api('/api/cam/' + p.id + '/monitoring', pin ? { on, pin } : { on });
+        toast(c.name + ': 監視を' + (on ? 'オン' : 'オフ') + 'にしました'); setTimeout(pollState, 600); return;
+      } catch (e) {
+        const code = e.message;
+        if (e.status === 429 || code === 'pin_locked') { toast(c.name + ': 暗証番号の誤りが続いたため、15分後にもう一度お試しください', true); return; }
+        if (e.status === 401 && (code === 'pin_required' || code === 'pin_wrong')) {
+          note = code === 'pin_wrong' ? '暗証番号が違います。もう一度入力してください。' : '';
+          pin = await askPin(c.name, note);
+          if (pin === null) return;
+          continue;
+        }
+        toast(e.message, true); return;
+      } finally { /* the PIN variable is dropped with this call */ }
+    }
   }
 
   // The live picture is rotated on this side (the camera's "rotation" setting) and fitted to the box.

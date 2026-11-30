@@ -63,3 +63,18 @@ func TestSkipGapsControl(t *testing.T) {
 		t.Error("timeline.js lacks gapInfo")
 	}
 }
+
+// The camera's kiosk PIN is asked for in a dialog and sent once; it is never kept.
+func TestMonitoringPinDialog(t *testing.T) {
+	js := get(t, "/app.js")
+	for _, want := range []string{"askPin", "pin_required", "pin_wrong", "pin_locked", "15分後"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	for _, bad := range []string{"localStorage.setItem('z4.pin", "sessionStorage", "?pin="} {
+		if strings.Contains(js, bad) {
+			t.Errorf("app.js must not contain %q", bad)
+		}
+	}
+}

@@ -294,13 +294,21 @@ func (s *Server) handleMonitoring(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var body struct{ On bool }
+	var body struct {
+		On  bool
+		Pin string // the kiosk PIN of the camera, passed through once; never stored, logged or put in a URL
+	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	if err := cs.client.SetMonitoring(ctx, body.On); err != nil {
+	if err := cs.client.SetMonitoring(ctx, body.On, body.Pin); err != nil {
+		var pe *camera.PinError
+		if errors.As(err, &pe) { // the camera's reason is shown as it is: pin_required / pin_wrong / pin_locked
+			writeJSON(w, pe.Status, map[string]any{"ok": false, "error": pe.Code})
+			return
+		}
 		httpErr(w, 502, "カメラに伝えられませんでした")
 		return
 	}

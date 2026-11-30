@@ -23,7 +23,11 @@ interface CameraLink {
 
     void serveSnapshot(OutputStream out, boolean head) throws IOException;
 
-    void setMonitoring(boolean on) throws IOException;
+    /**
+     * Switches monitoring. With the kiosk on, the camera needs its PIN ({@code pin}, never stored here):
+     * a missing or wrong one is a {@link PinException}.
+     */
+    void setMonitoring(boolean on, String pin) throws IOException;
 
     /** Deletes the recordings (names already checked); returns the names that were deleted. */
     List<String> delete(List<String> names) throws IOException;

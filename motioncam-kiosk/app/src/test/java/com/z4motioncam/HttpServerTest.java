@@ -34,6 +34,8 @@ public class HttpServerTest {
     private String password = "";
     private java.util.Map<String, String> lastChanges;
     private volatile boolean monitoringOn = true;
+    /** The fake kiosk PIN: null = kiosk off (no gate), otherwise the PIN that must be sent. */
+    private volatile String gatePin = null;
     private byte[] video;
     private volatile String lastUpdateAction;
     private final java.util.concurrent.atomic.AtomicInteger thumbMade = new java.util.concurrent.atomic.AtomicInteger();
@@ -70,6 +72,11 @@ public class HttpServerTest {
             @Override public String uptimeJson() { return "{\"current\":{}}"; }
             @Override public boolean monitoring() { return monitoringOn; }
             @Override public void setMonitoring(boolean on) { monitoringOn = on; }
+            @Override public int checkMonitoringPin(String pin) {
+                if (gatePin == null) return 0;
+                if (pin == null || pin.length() == 0) return 1;
+                return gatePin.equals(pin) ? 0 : 2;
+            }
             @Override public String settingsJson() { return "{\"groups\":[]}"; }
             @Override public String updateJson() { return "{\"phase\":\"idle\"}"; }
             @Override public UpdatePush.Result acceptUpdate(String code, InputStream body, long length) { return UpdatePush.Result.fail(403, "no"); }
@@ -486,6 +493,24 @@ public class HttpServerTest {
         Resp on = post("/api/monitoring", "on=true", "X-MotionCam-Action: monitoring");
         assertEquals("{\"ok\":true,\"monitoring\":true}", new String(on.body, StandardCharsets.UTF_8));
         assertTrue(monitoringOn);
+    }
+
+    @Test
+    public void monitoringNeedsTheKioskPinWhenTheKioskIsOn() throws IOException {
+        gatePin = "4321";
+        Resp none = post("/api/monitoring", "on=false", "X-MotionCam-Action: monitoring");
+        assertTrue(none.head, none.head.startsWith("HTTP/1.0 401"));
+        assertTrue(new String(none.body, StandardCharsets.UTF_8).contains("pin_required"));
+        Resp wrong = post("/api/monitoring", "on=false&pin=0000", "X-MotionCam-Action: monitoring");
+        assertTrue(wrong.head.startsWith("HTTP/1.0 401"));
+        assertTrue(new String(wrong.body, StandardCharsets.UTF_8).contains("pin_wrong"));
+        assertTrue("monitoring unchanged", monitoringOn);
+        Resp ok = post("/api/monitoring", "on=false&pin=4321", "X-MotionCam-Action: monitoring");
+        assertTrue(ok.head, ok.head.startsWith("HTTP/1.0 200"));
+        assertFalse(monitoringOn);
+        // Switching back on needs it too.
+        assertTrue(post("/api/monitoring", "on=true", "X-MotionCam-Action: monitoring").head.startsWith("HTTP/1.0 401"));
+        assertFalse(monitoringOn);
     }
 
     @Test

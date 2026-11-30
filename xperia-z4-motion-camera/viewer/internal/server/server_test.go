@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -615,6 +616,62 @@ func TestMonitoringToggleRelayed(t *testing.T) {
 	}
 	if w := e.do("POST", "/api/cam/cam1/monitoring", "", nil, map[string]bool{"on": true}); w.Code != 403 {
 		t.Fatalf("独自ヘッダなし: %d", w.Code)
+	}
+}
+
+func TestMonitoringNeedsTheCamerasKioskPin(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	e.cams[0].SetPin("4321")
+	type answer struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	code := func(body map[string]any) (int, answer) {
+		w := e.do("POST", "/api/cam/cam1/monitoring", "", act, body)
+		var a answer
+		_ = json.Unmarshal(w.Body.Bytes(), &a)
+		return w.Code, a
+	}
+	if c, a := code(map[string]any{"on": false}); c != 401 || a.Error != "pin_required" {
+		t.Fatalf("PINなし: %d %+v", c, a)
+	}
+	if !e.cams[0].Monitoring() {
+		t.Fatal("PINなしで監視が切れました")
+	}
+	if c, a := code(map[string]any{"on": false, "pin": "0000"}); c != 401 || a.Error != "pin_wrong" {
+		t.Fatalf("違うPIN: %d %+v", c, a)
+	}
+	if c, a := code(map[string]any{"on": false, "pin": "4321"}); c != 200 || !a.OK {
+		t.Fatalf("正しいPIN: %d %+v", c, a)
+	}
+	if e.cams[0].Monitoring() {
+		t.Fatal("正しいPINで監視が切れません")
+	}
+	// five wrong tries lock the camera for 15 minutes: the camera's 429 is passed on, even for the right PIN
+	for i := 0; i < 5; i++ {
+		code(map[string]any{"on": true, "pin": "9999"})
+	}
+	if c, a := code(map[string]any{"on": true, "pin": "4321"}); c != 429 || a.Error != "pin_locked" {
+		t.Fatalf("ロック: %d %+v", c, a)
+	}
+	if e.cams[0].Monitoring() {
+		t.Fatal("ロック中に監視が入りました")
+	}
+	// the PIN is neither kept nor put in the config or the index
+	_ = filepath.Walk(e.dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "4321") {
+				t.Errorf("%s にPINが残っています", p)
+			}
+		}
+		return nil
+	})
+}
+
+func TestMonitoringWithoutKioskNeedsNoPin(t *testing.T) {
+	e := newEnv(t, envOpt{})
+	if w := e.do("POST", "/api/cam/cam1/monitoring", "", act, map[string]any{"on": false, "pin": "ignored"}); w.Code != 200 {
+		t.Fatal(w.Code)
 	}
 }
 

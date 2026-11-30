@@ -75,8 +75,10 @@ final class SelfLink implements CameraLink {
     }
 
     @Override
-    public void setMonitoring(boolean on) throws IOException {
+    public void setMonitoring(boolean on, String pin) throws IOException {
         need();
+        int gate = backend.checkMonitoringPin(pin); // the kiosk's own check, with its own failure count
+        if (gate != 0) throw PinException.fromGate(gate);
         backend.setMonitoring(on);
     }
 

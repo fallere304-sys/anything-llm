@@ -155,10 +155,12 @@ final class RemoteLink implements CameraLink {
     }
 
     @Override
-    public void setMonitoring(boolean on) throws IOException {
+    public void setMonitoring(boolean on, String pin) throws IOException {
+        String form = "on=" + on + (pin != null && !pin.isEmpty() ? "&pin=" + java.net.URLEncoder.encode(pin, "UTF-8") : "");
         RawHttp.Response r = open("POST", "/api/monitoring", new String[] {"X-Z4-Action: monitoring",
-                "Content-Type: application/x-www-form-urlencoded"}, ("on=" + on).getBytes(UTF8), READ_MS);
+                "Content-Type: application/x-www-form-urlencoded"}, form.getBytes(UTF8), READ_MS);
         try {
+            if (r.status == 401 || r.status == 429) throw PinException.fromAnswer(r.status, r.text(4096));
             if (r.status != 200) throw new IOException("カメラの応答 " + r.status);
         } finally {
             r.close();

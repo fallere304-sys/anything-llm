@@ -1,5 +1,6 @@
 package com.z4motioncam;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -306,6 +307,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     public void onCreate() {
         super.onCreate();
         startForeground(NOTIFICATION_ID, buildNotification());
+        scheduleHeartbeat();
         Kiosk.sync(this); // drops a stale kiosk home screen if device ownership was removed from outside
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -418,7 +420,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         unregisterReceiver(shutdownReceiver);
         unregisterReceiver(batteryReceiver);
         unregisterReceiver(networkReceiver);
-        stopPipeline();
+        destroyed = true;
+        stopPipelineNow();
         if (remote != null) remote.shutdown();
         if (http != null) http.stop();
         if (viewer != null) viewer.close();
@@ -523,6 +526,22 @@ public class CameraService extends Service implements HttpServer.Backend {
         return b;
     }
 
+    /**
+     * Every 5 minutes the system starts this service again (a no-op while it runs). If the app was
+     * killed, for example after an "app not responding" or a crash, monitoring comes back by itself.
+     */
+    private void scheduleHeartbeat() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            long every = 5 * 60_000L;
+            am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + every, every,
+                    PendingIntent.getService(this, 9, new Intent(this, CameraService.class), PendingIntent.FLAG_UPDATE_CURRENT));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "heartbeat not scheduled", e);
+        }
+    }
+
     private void startPipeline() {
         if (pipeline != null) return;
         pipeline = new CameraPipeline(this, settings, store, hub, pipelineEvents);
@@ -530,7 +549,32 @@ public class CameraService extends Service implements HttpServer.Backend {
         pipeline.start();
     }
 
+    /** True while an asynchronous stop is in flight; the old pipeline still owns the camera. */
+    private boolean pipelineStopping;
+    private boolean destroyed;
+
+    /** Stops the camera without blocking the main thread; applyPolicy() runs again when it is closed. */
     private void stopPipeline() {
+        final CameraPipeline p = pipeline;
+        if (p == null || pipelineStopping) return;
+        pipelineStopping = true;
+        p.shutdownAsync(new Runnable() {
+            @Override
+            public void run() {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (pipeline == p) pipeline = null;
+                        pipelineStopping = false;
+                        if (!destroyed) applyPolicy(); // start again if the policy wants it on by now
+                    }
+                });
+            }
+        });
+    }
+
+    /** Blocking stop for service shutdown only. */
+    private void stopPipelineNow() {
         if (pipeline == null) return;
         pipeline.shutdown();
         pipeline = null;
@@ -821,6 +865,11 @@ public class CameraService extends Service implements HttpServer.Backend {
                 applyPolicy();
             }
         });
+    }
+
+    @Override
+    public int checkMonitoringPin(String pin) {
+        return Kiosk.checkMonitoringPin(this, pin);
     }
 
     UpdateManager updates() {

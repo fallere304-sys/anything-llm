@@ -498,6 +498,43 @@ async function scenarioSkip(browser) {
   } finally { env.stop(); }
 }
 
+async function scenarioPin(browser) {
+  console.log('== 監視の切り替えにカメラの暗証番号が必要なとき');
+  const env = await H.start({ cameras: 3 });
+  try {
+    const { ctx, page } = await openPage(browser, env.url);
+    await waitFor(page, () => document.querySelectorAll('.cam').length === 3 && window.__z4.cams.every((c) => c.conn === 'ok'));
+    await env.ctl('pin/1/2468');
+    const btn = '.cam[data-cam=cam1] .camhead button';
+    await page.click(btn);
+    await waitFor(page, () => !!document.querySelector('#dlgPin[open]'));
+    check('暗証番号が必要なカメラでは、入力の画面が出る', true);
+    await page.fill('#dlgPin input', '1111'); await page.click('#dlgPin button.primary');
+    await waitFor(page, () => /違います/.test((document.querySelector('#dlgPin .err') || {}).textContent || ''));
+    check('間違えると「違います」と出て、もう一度入力できる', true);
+    await page.fill('#dlgPin input', '2468'); await page.click('#dlgPin button.primary');
+    await waitFor(page, () => !document.querySelector('#dlgPin') && /監視オフ/.test(document.querySelector('.cam[data-cam=cam1] .camhead').innerText), null, 8000);
+    check('正しい暗証番号で再送され、監視がオフになる', true);
+    const leaks = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, location.href, document.cookie, window.__z4.info]).includes('2468') || JSON.stringify(Object.keys(window.__z4)).includes('pin'));
+    check('暗証番号がブラウザの保存領域・URL・画面の状態に残らない', !leaks);
+    // cancel does nothing
+    await page.click(btn); await waitFor(page, () => !!document.querySelector('#dlgPin[open]'));
+    await page.click('#dlgPin button:has-text("キャンセル")');
+    check('キャンセルすると何も送らない', !(await page.$('#dlgPin')) && (await env.ctl('pintries/1')) === '2');
+    // five wrong tries lock the camera: the screen says to wait 15 minutes
+    for (let i = 0; i < 5; i++) {
+      const open = await page.$('#dlgPin');
+      if (!open) { await page.click(btn); await waitFor(page, () => !!document.querySelector('#dlgPin[open]') || /15分/.test(document.getElementById('toast').textContent)); }
+      if (!(await page.$('#dlgPin'))) break;
+      await page.fill('#dlgPin input', '0000'); await page.click('#dlgPin button.primary'); await sleep(400);
+    }
+    await waitFor(page, () => /15分後/.test(document.getElementById('toast').textContent), null, 8000);
+    check('連続で間違えると「15分後に」と表示される', true);
+    await shot(page, '17-pin-locked');
+    await ctx.close();
+  } finally { env.stop(); }
+}
+
 async function scenarioMobile(browser) {
   console.log('== スマホ（縦画面）');
   const env = await H.start({ cameras: 3 });
@@ -519,7 +556,7 @@ async function scenarioMobile(browser) {
 (async () => {
   H.build();
   const only = process.argv.slice(2);
-  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, speed: scenarioSpeed, skip: scenarioSkip, mobile: scenarioMobile };
+  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, speed: scenarioSpeed, skip: scenarioSkip, pin: scenarioPin, mobile: scenarioMobile };
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   global.__browser = browser;
   for (const k of Object.keys(all)) if (!only.length || only.includes(k)) await all[k](browser);

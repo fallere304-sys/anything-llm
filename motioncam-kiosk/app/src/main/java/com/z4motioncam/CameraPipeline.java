@@ -156,6 +156,35 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         }
     }
 
+    /**
+     * Like {@link #shutdown()} but never blocks the caller: closing the camera and finishing the
+     * recording can take seconds on some devices, which on the main thread ends in an "app not
+     * responding" dialog. {@code done} runs on a helper thread once the pipeline thread has ended.
+     */
+    void shutdownAsync(final Runnable done) {
+        handler.removeCallbacks(watchdog);
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                close();
+                thread.quit();
+            }
+        });
+        Thread waiter = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    thread.join(15_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (done != null) done.run();
+            }
+        }, "pipeline-shutdown");
+        waiter.setDaemon(true);
+        waiter.start();
+    }
+
     void setThermalLevel(ThermalPolicy.Level l) {
         level = l;
     }

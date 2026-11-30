@@ -34,6 +34,10 @@ public class BootReceiver extends BroadcastReceiver {
             if (!p.getBoolean(UpdateManager.PREF_RESTART, false)) return;
         } else if (!AppSettings.load(context).autostart) {
             return;
+        } else {
+            // Power on means "start recording": the monitoring switch goes back on after a restart.
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                    .putBoolean(CameraService.PREF_MONITORING, true).apply();
         }
         // The service first: newer Android versions may refuse to open a screen from here, and
         // monitoring must not depend on it (the service brings the screen up itself later).
