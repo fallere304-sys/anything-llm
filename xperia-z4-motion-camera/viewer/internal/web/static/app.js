@@ -13,12 +13,13 @@
     cams: [], players: new Map(), tl: {}, version: 0, skew: 0, lan: true, info: null,
     live: true, playing: true, anchor: { t: Date.now(), perf: performance.now() },
     view: { start: Date.now() - 3 * 3600000, span: 6 * 3600000 }, followLive: true,
-    rate: 1, selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
+    rate: 1, skipGaps: loadSkipPref(), sawCover: false, selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
     prefAsked: new Map(), loadedRange: null, loading: false, dirty: false, paused: false,
   };
   // The screen may be served from a sub-path (the Android app serves it under /viewer/): all API calls are relative to it.
   const BASE = location.pathname.replace(/\/[^\/]*$/, '').replace(/\/$/, '');
   const now = () => Date.now() + S.skew;
+  function loadSkipPref() { try { return localStorage.getItem('z4.skipGaps') !== '0'; } catch (e) { return true; } }
 
   function curT() {
     if (S.live) return now();
@@ -28,6 +29,7 @@
   function setT(t, opts) {
     opts = opts || {};
     S.anchor = { t: t, perf: performance.now() };
+    S.sawCover = false; // a place chosen by hand is shown as it is (even black); skipping is only for the clock running on
     S.live = !opts.notLive && t >= now() - 3000;
     if (S.live) S.playing = true;
     S.needDraw = true;
@@ -293,6 +295,23 @@
     }
   }
 
+  // ---------- skipping empty stretches ----------
+  // While playing, a stretch in which no camera has a recording is jumped over: the clock goes to the next
+  // recording start (of any camera). After the last recording it returns to the live picture. Only the clock
+  // running on does this: a time placed by hand in a gap stays black (sawCover is false until a recording was reached).
+  function autoSkip(t) {
+    const lr = S.loadedRange;
+    if (!S.skipGaps || !lr || lr.cams !== S.sig || S.loading || t < lr.from || t > lr.to || !S.cams.length) return;
+    const g = T.gapInfo(S.cams.map((c) => listOf(c.id)), t);
+    if (g.covered) { S.sawCover = true; return; }
+    if (!S.sawCover) return;
+    if (g.next !== null && g.next < now() - 1500) { setT(g.next, { notLive: true }); S.sawCover = true; }
+    else if (g.next === null) goLive();
+  }
+  const skipBox = $('skipGaps');
+  skipBox.checked = S.skipGaps;
+  skipBox.addEventListener('change', () => { S.skipGaps = skipBox.checked; try { localStorage.setItem('z4.skipGaps', S.skipGaps ? '1' : '0'); } catch (e) { /* storage blocked */ } });
+
   // ---------- master clock loop ----------
   function frame() {
     const t = curT();
@@ -304,6 +323,7 @@
       if (S.wasInView && !(t >= S.view.start + S.view.span * 0.03 && t <= S.view.start + S.view.span * 0.97)) ensureVisible(true);
       S.wasInView = inView;
     }
+    if (!S.live && S.playing && !S.scrubbing) autoSkip(t);
     for (const p of S.players.values()) tickCam(p, t);
     const clk = T.fmtDate(t) + ' ';
     if (clk !== $('clockDate').textContent) $('clockDate').textContent = clk;

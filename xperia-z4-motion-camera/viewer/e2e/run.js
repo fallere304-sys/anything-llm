@@ -449,6 +449,55 @@ async function scenarioSpeed(browser) {
   } finally { env.stop(); }
 }
 
+async function scenarioSkip(browser) {
+  console.log('== 録画のない時間の自動スキップ');
+  const env = await H.start({ cameras: 3 });
+  try {
+    const { ctx, page } = await openPage(browser, env.url);
+    await waitFor(page, () => document.querySelectorAll('.cam').length === 3 && ['cam1', 'cam2', 'cam3'].every((i) => window.__z4.tl[i] && window.__z4.tl[i].list.length > 0));
+    await sleep(1000);
+    const t0 = await chainStart(page);
+    // the recording of camera 1 five minutes ago: the next start after the chain (the others are older or 2 h+ back)
+    const R = await page.evaluate((t0) => { const l = window.__z4.tl.cam1.list.filter((e) => e[0] > t0 + 60000 && e[0] > Date.now() - 20 * 60000); return l.length ? l[0][0] : null; }, t0);
+    check('試験用の録画（連続録画の後・5分前）が索引にある', R !== null && R > t0 + 120000, [t0, R]);
+    const T = (p) => p.evaluate(() => { const S = window.__z4; return S.live ? Date.now() + S.skew : S.playing ? S.anchor.t + (performance.now() - S.anchor.perf) * S.rate : S.anchor.t; });
+    const jump = (t) => page.evaluate((t) => { const S = window.__z4; S.live = false; S.playing = true; S.followLive = false; S.anchor = { t, perf: performance.now() }; S.view.start = t - 120000; S.needDraw = true; }, t);
+    check('「空白をスキップ」は標準でオン', await page.$eval('#skipGaps', (e) => e.checked));
+    // 1) playing across the end of the chain jumps to the next recording start (at 5x)
+    await page.click('button.speed[data-rate="5"]');
+    await jump(t0 + 18000); await sleep(3500);
+    let x = await T(page);
+    check('連続録画の終わりを越えると、次の録画の始まりへ時刻が飛ぶ（5倍）', x >= R && x < R + 25000, { dT: x - R });
+    const info = await playerInfo(page, 'cam1');
+    check('飛んだ先でカメラ1の録画が再生されている', info.mode === 'rec' && info.recStart === R, [info.mode, info.recStart - R]);
+    // 2) after the last recording: back to the live picture
+    await jump(R + 4000); await sleep(4500);
+    check('最後の録画の後はライブに戻る', await page.evaluate(() => window.__z4.live));
+    // 3) one camera still has a recording: nothing is skipped (cam1 chain 0-30 s, cam2 5-25 s; cam3 black)
+    await page.click('button.speed[data-rate="1"]');
+    await jump(t0 + 3000); await sleep(2500);
+    x = await T(page);
+    check('1台でも録画があれば飛ばない（黒のカメラがあっても通常再生）', x > t0 + 3000 + 1500 && x < t0 + 3000 + 4500, x - t0);
+    // 4) a place put by hand in a gap stays black
+    const g = await geom(page);
+    await setView(page, t0 + 40000 - 120000, 6 * 60000); await sleep(300);
+    const g2 = await geom(page); const tGap = t0 + 90000;
+    await page.mouse.click(px(g2, tGap), py(g2, 0)); await sleep(1800);
+    x = await T(page); const bl = await playerInfo(page, 'cam1');
+    check('手でタイムラインの空白に置いたときは飛ばず、黒のまま', x > tGap - 3000 && x < tGap + 4500 && bl.mode === 'black', [x - tGap, bl.mode]);
+    // 5) switched off: the clock runs through the gap
+    await page.click('#skipGaps'); await page.click('button.speed[data-rate="10"]');
+    check('オフにすると localStorage に残る', await page.evaluate(() => localStorage.getItem('z4.skipGaps')) === '0');
+    await jump(t0 + 18000); await sleep(2500);
+    x = await T(page);
+    check('オフのときは空白を普通に進む（まだ次の録画に着かない）', x > t0 + 30000 && x < R - 60000, [(x - t0) / 1000]);
+    await page.reload(); await waitFor(page, () => window.__z4 && document.querySelectorAll('.cam').length === 3);
+    check('再読み込み後も「オフ」が保たれる', await page.$eval('#skipGaps', (e) => !e.checked));
+    await shot(page, '16-skip'); void g;
+    await ctx.close();
+  } finally { env.stop(); }
+}
+
 async function scenarioMobile(browser) {
   console.log('== スマホ（縦画面）');
   const env = await H.start({ cameras: 3 });
@@ -470,7 +519,7 @@ async function scenarioMobile(browser) {
 (async () => {
   H.build();
   const only = process.argv.slice(2);
-  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, speed: scenarioSpeed, mobile: scenarioMobile };
+  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, speed: scenarioSpeed, skip: scenarioSkip, mobile: scenarioMobile };
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   global.__browser = browser;
   for (const k of Object.keys(all)) if (!only.length || only.includes(k)) await all[k](browser);

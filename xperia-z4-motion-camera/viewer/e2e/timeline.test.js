@@ -78,6 +78,16 @@ t('rates and look-ahead', () => {
   assert.strictEqual(T.preloadLead(1), 45000);
   assert.ok(T.preloadLead(10) >= 120000 && T.preloadLead(5) >= T.preloadLead(2));
 });
+t('gapInfo: covered by any camera means no gap; else the earliest next start', () => {
+  const a = [mk(0, 10000), mk(100000, 10000)], b = [mk(5000, 20000), mk(60000, 5000)];
+  assert.deepStrictEqual(T.gapInfo([a, b], 7000), { covered: true, next: null });
+  assert.deepStrictEqual(T.gapInfo([a, b], 20000), { covered: true, next: null }); // only b covers: still no skip
+  assert.deepStrictEqual(T.gapInfo([a, b], 30000), { covered: false, next: 60000 });
+  assert.deepStrictEqual(T.gapInfo([a, b], 70000), { covered: false, next: 100000 });
+  assert.deepStrictEqual(T.gapInfo([a, b], 120000), { covered: false, next: null }); // after the last recording
+  assert.deepStrictEqual(T.gapInfo([[], []], 5), { covered: false, next: null });
+  assert.deepStrictEqual(T.gapInfo([[mk(0, -1)]], 59000), { covered: true, next: null }); // unknown length counts as 60 s
+});
 t('tickStep gives readable spacing', () => {
   assert.strictEqual(T.tickStep(3600000, 1100), 600000);
   assert.strictEqual(T.tickStep(7 * 86400000, 1100), 86400000);

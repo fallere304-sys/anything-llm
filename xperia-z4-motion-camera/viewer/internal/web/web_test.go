@@ -47,3 +47,19 @@ func TestAPIPathsAreRelativeToBase(t *testing.T) {
 		}
 	}
 }
+
+func TestSkipGapsControl(t *testing.T) {
+	html := get(t, "/")
+	if !strings.Contains(html, `id="skipGaps"`) || !strings.Contains(html, "空白をスキップ") {
+		t.Error("skip-gaps switch missing")
+	}
+	js := get(t, "/app.js")
+	for _, want := range []string{"autoSkip", "T.gapInfo", "z4.skipGaps", "S.sawCover"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js lacks %q", want)
+		}
+	}
+	if !strings.Contains(get(t, "/timeline.js"), "function gapInfo") {
+		t.Error("timeline.js lacks gapInfo")
+	}
+}

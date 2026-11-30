@@ -37,6 +37,20 @@
     return list.slice(i, i + n);
   }
 
+  // Is time t inside a recording of any camera? lists = one sorted list per camera.
+  // Returns {covered: true} when at least one camera has a recording at t (nothing is skipped then), else
+  // {covered: false, next: ms|null}, where next is the earliest start of a recording after t on any camera
+  // (null when there is none: the end of everything that was recorded).
+  function gapInfo(lists, t) {
+    var next = null;
+    for (var i = 0; i < lists.length; i++) {
+      if (covering(lists[i], t)) return { covered: true, next: null };
+      var n = nextAfter(lists[i], t);
+      if (n && (next === null || n[0] < next)) next = n[0];
+    }
+    return { covered: false, next: next };
+  }
+
   // Entries overlapping [a,b]: binary search for the first candidate, then walk (draws only what is visible).
   function visible(list, a, b) {
     var out = [];
@@ -120,7 +134,7 @@
   // value for <input type="datetime-local"> in local time
   function toLocalInput(t) { var d = new Date(t); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
 
-  return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, nextAfter: nextAfter,
+  return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, gapInfo: gapInfo, nextAfter: nextAfter,
     following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, RATES: RATES, normRate: normRate, nextRate: nextRate, preloadLead: preloadLead, tickStep: tickStep,
     fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes, toLocalInput: toLocalInput };
 }));
