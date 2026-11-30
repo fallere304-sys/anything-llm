@@ -1,9 +1,9 @@
 {
   "package": "com.z4motioncam",
-  "versionCode": 18,
-  "versionName": "1.17",
-  "apk": "motioncam-kiosk-1.17.apk",
-  "sha256": "96d84fb2f38f89550868526e51b2d6cec789ae8153dbd5603f16a7eb83583157",
+  "versionCode": 19,
+  "versionName": "1.18",
+  "apk": "motioncam-kiosk-1.18.apk",
+  "sha256": "38e484aa0e47568256a7d54a26f3a151c0302aab3111a1e52021750a18a27515",
   "size": 238587,
-  "notes": "暗証番号で監視切替・自動再起動・ビューア内包"
+  "notes": "ブラウザ・ビューアからの監視切替は暗証番号なし"
 }
