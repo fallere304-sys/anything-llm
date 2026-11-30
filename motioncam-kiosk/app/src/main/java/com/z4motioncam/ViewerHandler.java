@@ -222,7 +222,7 @@ final class ViewerHandler {
                 send(out, 404, "text/plain", "not found\n".getBytes(UTF8), head);
             }
         } catch (IOException e) {
-            if (e instanceof java.net.SocketException) throw e; // the browser went away
+            // The camera did not answer (or the browser went away: then this write fails too, harmlessly).
             try {
                 send(out, 502, "text/plain; charset=utf-8", ("カメラにつながりません: " + e.getMessage() + "\n").getBytes(UTF8), head);
             } catch (IOException gone) {

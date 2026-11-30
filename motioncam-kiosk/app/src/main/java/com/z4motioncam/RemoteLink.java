@@ -215,12 +215,16 @@ final class RemoteLink implements CameraLink {
         synchronized (liveLock) {
             if (clients > 0) clients--;
             if (clients == 0) {
-                timer.schedule(new TimerTask() {
-                    @Override
-                    public void run() {
-                        closeUpstreamIfIdle();
-                    }
-                }, LIVE_IDLE_CLOSE_MS);
+                try {
+                    timer.schedule(new TimerTask() {
+                        @Override
+                        public void run() {
+                            closeUpstreamIfIdle();
+                        }
+                    }, LIVE_IDLE_CLOSE_MS);
+                } catch (IllegalStateException timerGone) {
+                    closeUpstreamIfIdle(); // shutting down
+                }
             }
         }
     }
