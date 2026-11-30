@@ -413,7 +413,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         unregisterReceiver(shutdownReceiver);
         unregisterReceiver(batteryReceiver);
         unregisterReceiver(networkReceiver);
-        stopPipeline();
+        destroyed = true;
+        stopPipelineNow();
         if (remote != null) remote.shutdown();
         if (http != null) http.stop();
         hub.close();
@@ -461,7 +462,32 @@ public class CameraService extends Service implements HttpServer.Backend {
         pipeline.start();
     }
 
+    /** True while an asynchronous stop is in flight; the old pipeline still owns the camera. */
+    private boolean pipelineStopping;
+    private boolean destroyed;
+
+    /** Stops the camera without blocking the main thread; applyPolicy() runs again when it is closed. */
     private void stopPipeline() {
+        final CameraPipeline p = pipeline;
+        if (p == null || pipelineStopping) return;
+        pipelineStopping = true;
+        p.shutdownAsync(new Runnable() {
+            @Override
+            public void run() {
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (pipeline == p) pipeline = null;
+                        pipelineStopping = false;
+                        if (!destroyed) applyPolicy(); // start again if the policy wants it on by now
+                    }
+                });
+            }
+        });
+    }
+
+    /** Blocking stop for service shutdown only. */
+    private void stopPipelineNow() {
         if (pipeline == null) return;
         pipeline.shutdown();
         pipeline = null;
