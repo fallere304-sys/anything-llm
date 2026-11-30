@@ -1,9 +1,9 @@
 {
   "package": "com.z4motioncam",
-  "versionCode": 20,
-  "versionName": "1.19",
-  "apk": "motioncam-kiosk-1.19.apk",
-  "sha256": "2299e32e3657b40926d57f4b76b0670b5ecbfbd72347b7a2ef7add818dc6ea5c",
+  "versionCode": 21,
+  "versionName": "1.20",
+  "apk": "motioncam-kiosk-1.20.apk",
+  "sha256": "6c2e8c08fffbe514f2e627974227cae56650145c8ef87f98a48fd9149823c221",
   "size": 238587,
-  "notes": "タイムライン再生で録画のない時間を飛ばす（空白を指定した再生も）"
+  "notes": "Android 6以降は端末にさわらずに更新"
 }
