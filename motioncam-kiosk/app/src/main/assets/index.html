@@ -878,11 +878,15 @@
     upMsg.className = 'meta' + (isError ? ' err' : '');
     upMsg.style.color = isError ? '#ff8a80' : '';
   }
+  var silentUpdate = false; // this device installs without anyone at it
   function showPush(u) {
+    silentUpdate = !!u.silent;
+    updInstall.textContent = silentUpdate ? '更新を導入' : '導入画面を端末に表示';
     var p = u.push;
     if (!p) return;
     var t = 'いまの版: ' + u.installed.name + '　';
     if (u.phase === 'receiving') t += '端末が APK を受信中です。';
+    else if (u.phase === 'ready' && u.latest && u.latest.source === 'push' && u.silent) t += '検証済みの更新（版 ' + u.latest.name + '）があります。上の「更新を導入」で、端末にさわらずに導入できます。';
     else if (u.phase === 'ready' && u.latest && u.latest.source === 'push') t += '検証済みの更新（版 ' + u.latest.name + '）が 端末で導入待ちです。端末の「更新」ボタンを押してください。';
     else if (p.open) t += '端末が更新を受け付け中です（あと約' + Math.ceil(p.remainingSec / 60) + '分）。';
     else t += '端末は受け付けていません。端末の画面の「更新」→「ブラウザから送る」を押してください。';
@@ -929,14 +933,14 @@
         try { r = JSON.parse(text || '{}'); } catch (e) { /* keep */ }
         if (err) { updSay('実行できませんでした（' + err.message + '）', true); return; }
         if (!r.ok) { updSay(r.message || '実行できませんでした', true); return; }
-        updSay(action === 'install' ? '端末の画面に導入の確認が出ます。端末で「インストール」を押してください。' : '開始しました');
+        updSay(action !== 'install' ? '開始しました' : silentUpdate ? '導入しています。1分ほどで監視が再開します。そのあと、このページを再読み込みしてください。' : '端末の画面に導入の確認が出ます。端末で「インストール」を押してください。');
         setTimeout(loadStatus, 1500);
       });
   }
   updCheck.addEventListener('click', function () { updAct('check'); });
   updDownload.addEventListener('click', function () { updAct('download'); });
   updInstall.addEventListener('click', function () {
-    if (window.confirm('端末の画面にアプリの導入確認を出します。\n導入中は監視が止まります。続けますか？')) updAct('install');
+    if (window.confirm((silentUpdate ? 'このまま更新を導入します（端末の操作は要りません）。' : '端末の画面にアプリの導入確認を出します。') + '\n導入中は監視が止まります。続けますか？')) updAct('install');
   });
 
   var lastState = '';

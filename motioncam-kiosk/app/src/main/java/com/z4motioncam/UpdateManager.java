@@ -52,6 +52,12 @@ final class UpdateManager {
         /** Show the installer. Called on a background thread; the host moves to the main thread. */
         void launchInstaller(Intent intent);
 
+        /** True when this app may install without the confirmation screen (device owner). */
+        boolean canInstallSilently();
+
+        /** Installs the verified file with nobody at the device. Called on a background thread. */
+        void installSilently(File apk, String versionName);
+
         /** The phone is warm: skip automatic work. */
         boolean tooWarm();
     }
@@ -319,6 +325,23 @@ final class UpdateManager {
     synchronized String install() {
         final UpdateManifest m = available;
         if (m == null || phase != Phase.READY) return "導入できる更新がありません。先にダウンロードしてください";
+        if (host.canInstallSilently()) {
+            // No installer screen: the kiosk lock and "unknown sources" do not matter.
+            executor.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        File apk = engine.verifyReady(m.versionCode);
+                        prefs().edit().putBoolean(PREF_RESTART, true).apply();
+                        host.installSilently(apk, m.versionName);
+                    } catch (UpdateException e) {
+                        host.event("更新を導入できません: " + e.userMessage);
+                        setError(e.userMessage);
+                    }
+                }
+            });
+            return null;
+        }
         String refusal = host.prepareInstall();
         if (refusal != null) return refusal;
         String guide = unknownSourcesAdvice();
@@ -450,7 +473,7 @@ final class UpdateManager {
         StringBuilder sb = new StringBuilder("いまの版: ").append(installedName()).append('（').append(installedVc()).append('）');
         String line = statusLine();
         sb.append('\n').append(line == null ? "更新: 新しい版はまだ見つかっていません" : line);
-        String guide = phase == Phase.READY ? unknownSourcesAdvice() : null;
+        String guide = phase == Phase.READY && !host.canInstallSilently() ? unknownSourcesAdvice() : null;
         if (guide != null) sb.append("\n\n※ ").append(guide);
         if (phase == Phase.READY && m != null) {
             sb.append("\nSHA-256 ").append(m.sha256.substring(0, 16)).append("…（")
@@ -504,7 +527,7 @@ final class UpdateManager {
         long lastOk = p.getLong(PREF_LAST_OK, 0);
         long next = autoEnabled()
                 ? UpdateSchedule.nextMs(now, lastOk, p.getLong(PREF_LAST_TRY, 0), p.getInt(PREF_FAILS, 0)) : 0;
-        String guide = phase == Phase.READY ? unknownSourcesAdvice() : null;
+        String guide = phase == Phase.READY && !host.canInstallSilently() ? unknownSourcesAdvice() : null;
         StringBuilder sb = new StringBuilder("{\"phase\":\"").append(phase.name().toLowerCase(Locale.US)).append("\"");
         sb.append(",\"installed\":{\"code\":").append(installedVc()).append(",\"name\":")
                 .append(HttpServer.jsonString(installedName())).append('}');
@@ -528,6 +551,7 @@ final class UpdateManager {
         sb.append(",\"push\":{\"open\":").append(push.window().isOpen(nowMs))
                 .append(",\"remainingSec\":").append(pushRemainingMs() / 1000)
                 .append(",\"maxMb\":").append(UpdateEngine.PUSH_MAX_BYTES / 1024 / 1024).append('}');
+        sb.append(",\"silent\":").append(host.canInstallSilently());
         sb.append(",\"guide\":").append(guide == null ? "null" : HttpServer.jsonString(guide));
         return sb.append('}').toString();
     }

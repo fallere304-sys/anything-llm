@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageInstaller;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
@@ -266,8 +267,63 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
 
         @Override
+        public boolean canInstallSilently() {
+            return SilentInstall.supported(Build.VERSION.SDK_INT, Kiosk.isDeviceOwner(CameraService.this));
+        }
+
+        @Override
+        public void installSilently(final File apk, final String versionName) {
+            main.post(new Runnable() {
+                @Override
+                public void run() {
+                    uptime.event("更新 " + versionName + " を、確認画面なしで導入します");
+                    updatingUntilMs = SystemClock.elapsedRealtime() + UPDATE_HOLD_MS;
+                    applyPolicy(); // stops the camera and closes the recording before the app is replaced
+                    main.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            new Thread("silent-install") {
+                                @Override
+                                public void run() {
+                                    try {
+                                        SilentInstall.install(CameraService.this, apk);
+                                    } catch (IOException | RuntimeException e) {
+                                        Log.w(TAG, "silent install failed", e);
+                                        installFailed("更新の導入を始められませんでした: " + e.getClass().getSimpleName());
+                                    }
+                                }
+                            }.start();
+                        }
+                    }, 3_000L);
+                }
+            });
+        }
+
+        @Override
         public boolean tooWarm() {
             return thermal.ordinal() >= ThermalPolicy.Level.HOT.ordinal();
+        }
+    };
+
+    /** The update did not go in: say why and let monitoring resume at once. */
+    private void installFailed(final String why) {
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                uptime.event(why);
+                updatingUntilMs = 0;
+                applyPolicy();
+            }
+        });
+    }
+
+    private final BroadcastReceiver installReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            String why = SilentInstall.failureText(
+                    intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE),
+                    intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            if (why != null) installFailed(why);
         }
     };
 
@@ -373,6 +429,7 @@ public class CameraService extends Service implements HttpServer.Backend {
 
         uptime.begin(snapshot());
         registerReceiver(shutdownReceiver, new IntentFilter(Intent.ACTION_SHUTDOWN));
+        registerReceiver(installReceiver, new IntentFilter(SilentInstall.ACTION));
         applyPolicy();
         main.postDelayed(heartbeat, UptimeLog.BEAT_MS);
         main.postDelayed(frontCheck, FRONT_CHECK_MS);
@@ -418,6 +475,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (screenOn != null && screenOn.isHeld()) screenOn.release();
         uptime.end(UptimeLog.END_STOP, snapshot()); // no-op after a shutdown notice
         unregisterReceiver(shutdownReceiver);
+        unregisterReceiver(installReceiver);
         unregisterReceiver(batteryReceiver);
         unregisterReceiver(networkReceiver);
         destroyed = true;
