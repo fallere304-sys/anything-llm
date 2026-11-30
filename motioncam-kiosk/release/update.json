@@ -1,9 +1,9 @@
 {
   "package": "com.z4motioncam",
-  "versionCode": 19,
-  "versionName": "1.18",
-  "apk": "motioncam-kiosk-1.18.apk",
-  "sha256": "38e484aa0e47568256a7d54a26f3a151c0302aab3111a1e52021750a18a27515",
+  "versionCode": 20,
+  "versionName": "1.19",
+  "apk": "motioncam-kiosk-1.19.apk",
+  "sha256": "2299e32e3657b40926d57f4b76b0670b5ecbfbd72347b7a2ef7add818dc6ea5c",
   "size": 238587,
-  "notes": "ブラウザ・ビューアからの監視切替は暗証番号なし"
+  "notes": "タイムライン再生で録画のない時間を飛ばす（空白を指定した再生も）"
 }
