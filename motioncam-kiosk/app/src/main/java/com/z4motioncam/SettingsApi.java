@@ -40,6 +40,7 @@ final class SettingsApi {
         Resources r = context.getResources();
         SharedPreferences p = prefs();
         Object[][] groups = {
+                {R.string.pref_cat_mode, new String[] {"app_mode", "viewer_cameras", "viewer_tz_min", "viewer_poll_sec"}},
                 {R.string.pref_cat_camera, new String[] {"resolution", "fps", "rotation"}},
                 {R.string.pref_cat_motion, new String[] {"detect_mode", "person_sens", "sensitivity", "post_record_sec", "segment_min", "timestamp"}},
                 {R.string.pref_cat_storage, new String[] {"use_sd", "min_free_mb"}},
@@ -97,6 +98,7 @@ final class SettingsApi {
         SharedPreferences.Editor e = p.edit();
         for (Map.Entry<String, String> a : accepted.entrySet()) {
             if (SettingsSpec.find(a.getKey()).type == SettingsSpec.Type.BOOL) e.putBoolean(a.getKey(), Boolean.parseBoolean(a.getValue()));
+            else if (a.getKey().equals("password") && !a.getValue().isEmpty()) e.putString("password", PasswordHash.hash(a.getValue()));
             else e.putString(a.getKey(), a.getValue());
         }
         return e.commit() ? null : "設定を保存できませんでした";
@@ -134,6 +136,10 @@ final class SettingsApi {
             case "update_auto": return R.string.pref_update_auto;
             case "update_url": return R.string.pref_update_url;
             case "update_sha256": return R.string.pref_update_sha256;
+            case "app_mode": return R.string.pref_app_mode;
+            case "viewer_cameras": return R.string.pref_viewer_cameras;
+            case "viewer_tz_min": return R.string.pref_viewer_tz;
+            case "viewer_poll_sec": return R.string.pref_viewer_poll;
             default: return R.string.pref_autostart;
         }
     }
@@ -147,6 +153,7 @@ final class SettingsApi {
             case "post_record_sec": return R.array.post_record_entries;
             case "detect_mode": return R.array.detect_mode_entries;
             case "person_sens": return R.array.person_sens_entries;
+            case "app_mode": return R.array.app_mode_entries;
             default: return R.array.segment_entries;
         }
     }

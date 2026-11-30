@@ -55,6 +55,8 @@ public class CameraService extends Service implements HttpServer.Backend {
     private volatile RecordingStore store;
     private volatile CameraPipeline pipeline;
     private volatile RemoteAccess remote;
+    /** The viewer pages and their API (modes viewer and both), on the same HTTP / HTTPS servers. */
+    private volatile ViewerHandler viewer;
     private SSLSocketFactory ddnsTls;
     private HttpServer http;
     private String httpError;
@@ -140,7 +142,8 @@ public class CameraService extends Service implements HttpServer.Backend {
                 uptime.event(interactive ? "アプリが背面に回りました（ほかのアプリやホーム画面が前面に）" : "画面が消えました");
             }
             wasVisible = visible;
-            if (!settings.keepFront) return;
+            // Viewer-only mode lets the screen sleep: nothing needs to stay in front.
+            if (!settings.keepFront || !settings.cameraEnabled()) return;
             // Pinned kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
             // Kiosk on but not pinned (a simple kiosk left by the system gesture): the normal check applies.
             // Temporarily released: leave everything alone until the release ends (settings may be open).
@@ -308,7 +311,9 @@ public class CameraService extends Service implements HttpServer.Backend {
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         power = pm;
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Z4MotionCam:camera");
-        wakeLock.acquire();
+        wakeLock.setReferenceCounted(false);
+        // The CPU wake lock is the camera's: viewer-only mode holds none (see updateWakeLock).
+        updateWakeLock(AppSettings.load(this));
         //noinspection deprecation
         screenOn = pm.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
                 | PowerManager.ON_AFTER_RELEASE, "Z4MotionCam:screen");
@@ -416,6 +421,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         stopPipeline();
         if (remote != null) remote.shutdown();
         if (http != null) http.stop();
+        if (viewer != null) viewer.close();
         hub.close();
         if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
@@ -426,6 +432,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     private void applySettings(AppSettings s) {
         AppSettings old = settings;
         settings = s;
+        updateWakeLock(s);
         stopPipeline();
         if (remote != null) {
             remote.shutdown();
@@ -448,10 +455,72 @@ public class CameraService extends Service implements HttpServer.Backend {
                 http = null;
             }
         }
+        applyViewer(s);
         applyPolicy(); // starts the camera unless something says it must stay off
         if (s.ddnsConfigured() && ddnsTls == null) ddnsTls = loadDdnsTls();
         remote = new RemoteAccess(this, s, this, ddnsTls);
+        remote.setViewer(viewer);
         remote.start();
+    }
+
+    /** The CPU wake lock is only for the camera; viewer-only mode lets the CPU sleep between requests. */
+    private void updateWakeLock(AppSettings s) {
+        if (wakeLock == null) return;
+        if (s.cameraEnabled() && !wakeLock.isHeld()) wakeLock.acquire();
+        else if (!s.cameraEnabled() && wakeLock.isHeld()) wakeLock.release();
+    }
+
+    /** (Re)builds the viewer for the current settings and hands it to the LAN server (the HTTPS one gets it in RemoteAccess). */
+    private void applyViewer(AppSettings s) {
+        ViewerHandler old = viewer;
+        viewer = null;
+        if (http != null) http.setViewer(null);
+        if (old != null) old.close();
+        if (!s.viewerEnabled()) return;
+        ViewerHandler.Config c = new ViewerHandler.Config();
+        c.cams = ViewerCameras.parse(s.viewerCameras, s.port).cams;
+        c.cameraTzMinutes = s.viewerTzMin;
+        c.pollSec = s.viewerPollSec;
+        c.cameraAvailable = s.cameraEnabled();
+        c.secret = viewerSecret();
+        c.externalHost = s.externalHost;
+        c.ddnsDomain = s.ddnsDomain;
+        c.remoteEnabled = s.remoteEnabled;
+        c.remotePort = s.remotePort;
+        ViewerHandler v = new ViewerHandler(this, c, new ViewerHandler.Assets() {
+            private final java.util.Map<String, byte[]> cache = new java.util.HashMap<>();
+
+            @Override
+            public synchronized byte[] read(String name) throws IOException {
+                byte[] b = cache.get(name);
+                if (b == null) {
+                    InputStream in = getAssets().open("viewer/" + name);
+                    try {
+                        b = HttpServer.readAll(in);
+                    } finally {
+                        in.close();
+                    }
+                    cache.put(name, b);
+                }
+                return b;
+            }
+        });
+        v.setThermal(thermal);
+        viewer = v;
+        if (http != null) http.setViewer(v);
+    }
+
+    /** Random key that binds the bulk-delete confirmation; made once and kept (never leaves the tablet). */
+    private byte[] viewerSecret() {
+        SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        String hex = p.getString("viewer_secret", "");
+        byte[] b = PasswordHash.unhex(hex);
+        if (b == null || b.length != 32) {
+            b = new byte[32];
+            new java.security.SecureRandom().nextBytes(b);
+            p.edit().putString("viewer_secret", PasswordHash.hex(b)).apply();
+        }
+        return b;
     }
 
     private void startPipeline() {
@@ -489,6 +558,8 @@ public class CameraService extends Service implements HttpServer.Backend {
                 Log.w(TAG, "thermal " + prev + " -> " + next + " (" + batteryTempC + "C)");
                 CameraPipeline p = pipeline;
                 if (p != null) p.setThermalLevel(next);
+                ViewerHandler vh = viewer;
+                if (vh != null) vh.setThermal(next); // the viewer backs off with the camera
             }
         }
         // Heat (CRITICAL: release the camera until it cools), low battery and sleep time are all
@@ -526,7 +597,7 @@ public class CameraService extends Service implements HttpServer.Backend {
             savedPolicyState = state;
             PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_POLICY, state).apply();
         }
-        if (d.active()) {
+        if (d.active() && settings.cameraEnabled()) {
             if (pipeline == null) startPipeline();
         } else {
             stopPipeline(); // closes the recording in progress properly
@@ -623,6 +694,16 @@ public class CameraService extends Service implements HttpServer.Backend {
         StringBuilder sb = new StringBuilder();
         sb.append(url()).append('\n');
         if (httpError != null) sb.append(httpError).append('\n');
+        if (settings.viewerEnabled()) {
+            sb.append("ビューア: ").append(url()).append("viewer/").append(settings.cameraEnabled() ? "（カメラ＋ビューア）" : "（ビューア専用）").append('\n');
+        }
+        if (!settings.cameraEnabled()) {
+            sb.append("ビューア専用モード: 撮影・動体検知は行いません（画面は消灯して構いません）\n");
+            RemoteAccess vr = remote;
+            String vrl = vr == null ? null : vr.statusLine();
+            if (vrl != null) sb.append(vrl).append('\n');
+            return sb.toString();
+        }
         MonitorPolicy.Decision d = decision;
         if (!monitoring && d != null && d.reasons.size() == 1) {
             sb.append("■ 監視オフ（カメラ停止中。ブラウザまたはこの画面から再開できます）");

@@ -43,6 +43,7 @@ final class RemoteAccess {
     private final Handler handler;
 
     private HttpServer https;
+    private volatile ViewerHandler viewer;
     private Upnp.Gateway gateway;
     private boolean mapped;
     private String mappedClient;
@@ -80,6 +81,11 @@ final class RemoteAccess {
         this.ddnsTls = ddnsTls;
         thread.start();
         handler = new Handler(thread.getLooper());
+    }
+
+    /** The viewer served on the HTTPS port too (null = none). Call before {@link #start}. */
+    void setViewer(ViewerHandler v) {
+        viewer = v;
     }
 
     void start() {
@@ -174,6 +180,7 @@ final class RemoteAccess {
             }
             fingerprint = id.fingerprint();
             https = new HttpServer(settings.remotePort, backend, id.serverSocketFactory(), false, true);
+            https.setViewer(viewer);
             https.start();
             active = true;
             state = "公開中";

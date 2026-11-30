@@ -68,6 +68,10 @@ final class SettingsSpec {
             new Field("update_auto", Type.BOOL, "true", null, 0, 0, false),
             new Field("update_url", Type.TEXT, "", null, 0, 0, false),
             new Field("update_sha256", Type.TEXT, "", null, 0, 0, false),
+            list("app_mode", "camera", "camera", "both", "viewer"),
+            new Field("viewer_cameras", Type.TEXT, AppSettings.DEFAULT_VIEWER_CAMERAS, null, 0, 0, false),
+            new Field("viewer_tz_min", Type.INT, "540", null, -720, 840, false),
+            new Field("viewer_poll_sec", Type.INT, "30", null, 10, 600, false),
     };
 
     private SettingsSpec() {}
@@ -136,6 +140,15 @@ final class SettingsSpec {
                     if (f.key.equals("update_url") && !v.isEmpty()
                             && (!UpdateHttp.isHttpsUrl(v) || v.length() > 512 || v.matches(".*\\s.*"))) {
                         return "更新用URLは https:// で始まるアドレスにしてください（http:// は使えません）";
+                    }
+                    if (f.key.equals("viewer_cameras")) {
+                        ViewerCameras.Result vr = ViewerCameras.parse(v, parseIntOr(merged.get("port"), 8080));
+                        if (vr.error != null) return vr.error;
+                        StringBuilder canon = new StringBuilder();
+                        for (String line : v.split("[\\r\\n;]+")) {
+                            if (!line.trim().isEmpty()) canon.append(canon.length() > 0 ? "\n" : "").append(line.trim());
+                        }
+                        v = canon.toString();
                     }
                     if (f.key.equals("update_sha256")) {
                         String h = v.toLowerCase(java.util.Locale.US).replace(":", "").replace(" ", "");

@@ -76,8 +76,24 @@
     <string name="overlay_title">前面に戻すための許可</string>
     <string name="overlay_message">Android 10 以降では、画面が消えたり背面に回ったりしたときにこのアプリを自動で前面に戻すため、「他のアプリの上に重ねて表示」の許可が必要です。次の画面でオンにしてください。</string>
     <string name="overlay_open">許可の画面を開く</string>
+    <string name="pref_cat_mode">動作モード・ビューア</string>
+    <string name="pref_app_mode">動作モード</string>
+    <string name="pref_viewer_cameras">ビューアのカメラ一覧（1行に1台「名前=アドレス」。この端末のカメラは「名前=self」）</string>
+    <string name="pref_viewer_tz">ほかのカメラの時差（分。日本は 540）</string>
+    <string name="pref_viewer_poll">録画一覧の取得間隔（秒。ビューアを開いている間だけ）</string>
+    <string name="pref_viewer_summary">ビューアは http://この端末のIP:ポート/viewer/ で開きます</string>
     <string name="pref_note">設定は画面に戻ると反映されます</string>
 
+    <string-array name="app_mode_entries">
+        <item>カメラのみ（撮影・動体検知。ビューアなし）</item>
+        <item>カメラ＋ビューア（撮影を続けながら、同じ端末でビューアも動かす）</item>
+        <item>ビューア専用（撮影しない。カメラ・マイクの許可は不要。省電力）</item>
+    </string-array>
+    <string-array name="app_mode_values">
+        <item>camera</item>
+        <item>both</item>
+        <item>viewer</item>
+    </string-array>
     <string-array name="detect_mode_entries">
         <item>動体検知（動きがあれば録画・標準）</item>
         <item>人を認識（人が写っているときだけ録画）</item>

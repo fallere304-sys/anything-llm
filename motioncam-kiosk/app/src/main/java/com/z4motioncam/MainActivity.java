@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
                 updateMonitorButton(); // may have been switched from a browser
                 updateUpdateButton();
             }
-            if (!service.monitoring()) {
+            if (!service.monitoring() || !service.settings().cameraEnabled()) {
                 // Camera is off: show no stale picture.
                 preview.setImageDrawable(null);
                 shownSeq = -1;
@@ -113,10 +113,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
                 | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
                 | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        applyScreenPolicy();
         startDark = getIntent().getBooleanExtra(EXTRA_START_DARK, false);
         setContentView(R.layout.activity_main);
         preview = (ImageView) findViewById(R.id.preview);
@@ -170,11 +170,21 @@ public class MainActivity extends Activity {
             }
         });
 
-        if (hasCameraPermission()) {
+        if (!needsCamera() || hasCameraPermission()) {
             startMonitoring();
         } else if (Build.VERSION.SDK_INT >= 23) {
             requestPermissions(new String[] {Manifest.permission.CAMERA}, REQ_CAMERA);
         }
+    }
+
+    /** Viewer-only mode never films: no camera permission is asked for, and the screen may sleep. */
+    private boolean needsCamera() {
+        return AppSettings.load(this).cameraEnabled();
+    }
+
+    private void applyScreenPolicy() {
+        if (needsCamera()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     private boolean hasCameraPermission() {
@@ -247,7 +257,8 @@ public class MainActivity extends Activity {
             kioskOffered = true;
             startActivity(new Intent(this, KioskAdminActivity.class));
         }
-        if (hasCameraPermission() && service != null) {
+        applyScreenPolicy();
+        if ((hasCameraPermission() || !needsCamera()) && service != null) {
             startService(new Intent(this, CameraService.class).setAction(CameraService.ACTION_RELOAD));
         }
         setDimmed(startDark);
@@ -255,7 +266,7 @@ public class MainActivity extends Activity {
     }
 
     private void maybeAskOverlayPermission() {
-        if (overlayAsked || service == null || !service.settings().keepFront || !service.overlayPermissionMissing()) return;
+        if (overlayAsked || service == null || !service.settings().keepFront || !service.settings().cameraEnabled() || !service.overlayPermissionMissing()) return;
         overlayAsked = true;
         new AlertDialog.Builder(this)
                 .setTitle(R.string.overlay_title)

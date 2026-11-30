@@ -5,6 +5,32 @@
         android:selectable="false"
         android:summary="@string/pref_note" />
 
+    <PreferenceCategory android:title="@string/pref_cat_mode">
+        <ListPreference
+            android:defaultValue="camera"
+            android:entries="@array/app_mode_entries"
+            android:entryValues="@array/app_mode_values"
+            android:key="app_mode"
+            android:summary="%s"
+            android:title="@string/pref_app_mode" />
+        <EditTextPreference
+            android:defaultValue="このタブレット=self"
+            android:inputType="textMultiLine"
+            android:key="viewer_cameras"
+            android:summary="@string/pref_viewer_summary"
+            android:title="@string/pref_viewer_cameras" />
+        <EditTextPreference
+            android:defaultValue="540"
+            android:inputType="numberSigned"
+            android:key="viewer_tz_min"
+            android:title="@string/pref_viewer_tz" />
+        <EditTextPreference
+            android:defaultValue="30"
+            android:inputType="number"
+            android:key="viewer_poll_sec"
+            android:title="@string/pref_viewer_poll" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/pref_cat_camera">
         <ListPreference
             android:defaultValue="640x480"

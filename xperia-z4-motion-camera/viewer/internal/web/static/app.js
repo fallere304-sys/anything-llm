@@ -85,7 +85,7 @@
     S.skew = st.now - Date.now(); S.info = st; S.lan = st.lan;
     $('btnSettings').hidden = !st.lan && !st.settingsUrl;
     document.body.classList.toggle('nopc', !!(st.archive && st.archive.supported === false)); // the Android app keeps no copy of recordings
-    $('btnLogout').hidden = st.lan && !st.lanPassword;
+    $('btnLogout').hidden = (st.lan && !st.lanPassword) || st.platform === 'android'; // the app asks for its password with the browser's own dialog
     const sig = st.cameras.map((c) => c.id + '|' + c.name).join(',');
     if (sig !== S.sig) { S.sig = sig; S.cams = st.cameras; buildPlayers(); S.needDraw = true; loadTimeline(true); }
     else S.cams = st.cameras;
@@ -102,6 +102,7 @@
       if (st.cert) { if (st.cert.mode !== 'letsencrypt') { cls = 'warn'; txt += '（証明書: 自己署名）'; } }
       chip(txt, cls, st.cert && st.cert.lastError ? st.cert.lastError : '');
     } else chip('外部公開 オフ');
+    if (st.notice) chip(st.notice, 'warn');
     if (st.platform === 'android') { chip('索引 ' + st.indexed.total + '件'); return; }
     chip(st.archive.enabled ? 'パソコンに保存 オン（' + st.archive.count + '件 ' + T.fmtBytes(st.archive.bytes) + '）' : 'パソコンに保存 オフ', st.archive.enabled ? 'on' : '');
     chip('先読み ' + st.cache.count + '件 ' + T.fmtBytes(st.cache.bytes));

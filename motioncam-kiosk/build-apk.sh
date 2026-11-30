@@ -30,7 +30,16 @@ rm -rf "$OUT" && mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex" "$(dirname "$APK"
 
 # Body-model edition: the model and the licence texts go to assets, TensorFlow Lite's classes are
 # compiled against and dexed with the app, its .so files go to lib/<abi>/.
-ASSETS=(-A "$SRC/assets")
+# The viewer screen (index.html, app.js, timeline.js, style.css) is the PC viewer's own: it is copied
+# from there at every build (one copy of the screen, not two) into assets/viewer/ of the APK.
+VIEWER_STATIC=${VIEWER_STATIC:-../xperia-z4-motion-camera/viewer/internal/web/static}
+for f in index.html app.js timeline.js style.css; do
+    [ -s "$VIEWER_STATIC/$f" ] || { echo "viewer screen file missing: $VIEWER_STATIC/$f" >&2; exit 1; }
+done
+VIEWER_ASSETS="$OUT/viewer-assets"
+mkdir -p "$VIEWER_ASSETS/viewer"
+for f in index.html app.js timeline.js style.css; do cp "$VIEWER_STATIC/$f" "$VIEWER_ASSETS/viewer/$f"; done
+ASSETS=(-A "$SRC/assets" -A "$VIEWER_ASSETS")
 EXTRA_SRC=()
 CP="$ANDROID_JAR"
 DEXIN=("$OUT/classes")

@@ -75,7 +75,8 @@ final class HttpServer {
     }
 
     private static final Charset UTF8 = Charset.forName("UTF-8");
-    private static final int MAX_CONNECTIONS = 8;
+    /** The viewer page keeps up to three live pictures open besides its other requests. */
+    private static final int MAX_CONNECTIONS = 16;
     private static final int MAX_STREAMS = 3;
     private static final int READ_TIMEOUT_MS = 15_000;
     private static final int MAX_BODY_BYTES = 256 * 1024;
@@ -88,6 +89,8 @@ final class HttpServer {
     private static final int MAX_AUTH_FAILURES = 5;
     private static final long AUTH_WINDOW_MS = 10 * 60_000L;
     private static final long AUTH_BLOCK_MS = 15 * 60_000L;
+    /** Passwords that were verified (keyed by a digest of the Authorization header), so PBKDF2 runs once, not per request. */
+    private final Set<String> verified = new HashSet<>();
 
     private final int port;
     private final Backend backend;
@@ -99,8 +102,8 @@ final class HttpServer {
      * is set. The LAN server (false) never asks for a password.
      */
     private final boolean requirePassword;
-    /** ip -> {failures, windowStart, blockedUntil} */
-    private final Map<String, long[]> authFailures = new HashMap<>();
+    private final AuthLimiter limiter = new AuthLimiter(MAX_AUTH_FAILURES, AUTH_WINDOW_MS, AUTH_BLOCK_MS, AuthLimiter.SYSTEM);
+    private volatile ViewerHandler viewer;
     private final Set<Socket> sockets = new HashSet<>();
     private ServerSocket server;
     private ThreadPoolExecutor pool;
@@ -118,6 +121,11 @@ final class HttpServer {
         this.factory = factory;
         this.localOnly = localOnly;
         this.requirePassword = requirePassword;
+    }
+
+    /** Serves the viewer under /viewer/ (null = not served). */
+    void setViewer(ViewerHandler v) {
+        viewer = v;
     }
 
     int port() {
@@ -230,21 +238,26 @@ final class HttpServer {
                         "パスワードが未設定のため外部からの接続を停止しています\n".getBytes(UTF8), head);
                 return;
             }
-            if (isBlocked(clientIp)) {
+            if (limiter.isBlocked(AuthLimiter.key(clientIp))) {
                 writeSimple(out, 429, "text/plain; charset=utf-8",
                         "パスワードの誤りが続いたため一時的にブロックしています。15分後に再試行してください\n".getBytes(UTF8), head);
                 return;
             }
             String auth = req.headers.get("authorization");
-            if (!checkBasicAuth(auth, pw)) {
-                if (auth != null) recordAuthFailure(clientIp);
+            if (!authorized(auth, pw)) {
+                if (auth != null) limiter.fail(AuthLimiter.key(clientIp));
                 String h = "HTTP/1.0 401 Unauthorized\r\n"
                         + "WWW-Authenticate: Basic realm=\"MotionCam Kiosk\", charset=\"UTF-8\"\r\n"
                         + "Content-Length: 0\r\nConnection: close\r\n\r\n";
                 out.write(h.getBytes(UTF8));
                 return;
             }
-            clearAuthFailures(clientIp);
+            limiter.clear(AuthLimiter.key(clientIp));
+        }
+        ViewerHandler v = viewer;
+        if (v != null && v.handles(req.path)) {
+            v.handle(req, out, java.net.InetAddress.getByName(clientIp), requirePassword);
+            return;
         }
         if ("POST".equals(req.method)) {
             handlePost(req, out);
@@ -419,32 +432,6 @@ final class HttpServer {
         }
     }
 
-    private boolean isBlocked(String ip) {
-        synchronized (authFailures) {
-            long[] f = authFailures.get(ip);
-            return f != null && f[2] > System.currentTimeMillis();
-        }
-    }
-
-    private void recordAuthFailure(String ip) {
-        long now = System.currentTimeMillis();
-        synchronized (authFailures) {
-            if (authFailures.size() > 1000) authFailures.clear(); // bound memory under a flood
-            long[] f = authFailures.get(ip);
-            if (f == null || now - f[1] > AUTH_WINDOW_MS) {
-                f = new long[] {0, now, 0};
-                authFailures.put(ip, f);
-            }
-            if (++f[0] >= MAX_AUTH_FAILURES) f[2] = now + AUTH_BLOCK_MS;
-        }
-    }
-
-    private void clearAuthFailures(String ip) {
-        synchronized (authFailures) {
-            authFailures.remove(ip);
-        }
-    }
-
     /** Deletes finished recordings by name; returns {"deleted":[...],"failed":[...]}. */
     private String deleteRecordings(List<String> names) {
         StringBuilder deleted = new StringBuilder();
@@ -604,7 +591,7 @@ final class HttpServer {
         }
     }
 
-    private static void serveFile(OutputStream out, File f, String range, boolean download,
+    static void serveFile(OutputStream out, File f, String range, boolean download,
                                   boolean head) throws IOException {
         long len = f.length();
         long[] r = parseRange(range, len);
@@ -684,23 +671,41 @@ final class HttpServer {
         }
     }
 
-    static boolean checkBasicAuth(String header, String password) {
-        if (header == null) return false;
+    /** The password from a Basic Authorization header (any user name), or null. */
+    static String basicPassword(String header) {
+        if (header == null) return null;
         String h = header.trim();
-        if (!h.regionMatches(true, 0, "Basic ", 0, 6)) return false;
+        if (!h.regionMatches(true, 0, "Basic ", 0, 6)) return null;
         byte[] decoded = Base64.decode(h.substring(6).trim());
-        if (decoded == null) return false;
+        if (decoded == null) return null;
         String cred = new String(decoded, UTF8);
         int colon = cred.indexOf(':');
-        if (colon < 0) return false;
-        // Any user name is accepted; only the password matters. Constant-time compare.
-        byte[] given = cred.substring(colon + 1).getBytes(UTF8);
-        byte[] expected = password.getBytes(UTF8);
-        int diff = given.length ^ expected.length;
-        for (int i = 0; i < given.length; i++) {
-            diff |= given[i] ^ expected[i % Math.max(1, expected.length)];
+        return colon < 0 ? null : cred.substring(colon + 1);
+    }
+
+    /** Checks a header against the stored password: a PBKDF2 hash, or a clear-text one from an older version. */
+    static boolean checkBasicAuth(String header, String stored) {
+        String given = basicPassword(header);
+        return given != null && !given.isEmpty() && PasswordHash.verify(stored, given);
+    }
+
+    private boolean authorized(String header, String stored) {
+        if (!PasswordHash.isHashed(stored)) return checkBasicAuth(header, stored);
+        String key;
+        try {
+            key = PasswordHash.hex(java.security.MessageDigest.getInstance("SHA-256").digest((stored + "|" + header).getBytes(UTF8)));
+        } catch (java.security.GeneralSecurityException e) {
+            return false;
         }
-        return diff == 0 && expected.length > 0;
+        synchronized (verified) {
+            if (verified.contains(key)) return true;
+        }
+        if (!checkBasicAuth(header, stored)) return false;
+        synchronized (verified) {
+            if (verified.size() > 32) verified.clear();
+            verified.add(key);
+        }
+        return true;
     }
 
     static String recordingsJson(RecordingStore store, List<File> files) {
@@ -715,7 +720,7 @@ final class HttpServer {
         return sb.append(']').toString();
     }
 
-    private static void writeSimple(OutputStream out, int code, String type, byte[] body,
+    static void writeSimple(OutputStream out, int code, String type, byte[] body,
                                     boolean head) throws IOException {
         String h = "HTTP/1.0 " + code + " " + reason(code) + "\r\n"
                 + "Content-Type: " + type + "\r\n"
@@ -726,7 +731,7 @@ final class HttpServer {
         if (!head) out.write(body);
     }
 
-    private static String reason(int code) {
+    static String reason(int code) {
         switch (code) {
             case 200: return "OK";
             case 400: return "Bad Request";
@@ -735,6 +740,7 @@ final class HttpServer {
             case 405: return "Method Not Allowed";
             case 409: return "Conflict";
             case 500: return "Internal Server Error";
+            case 502: return "Bad Gateway";
             case 413: return "Payload Too Large";
             case 429: return "Too Many Requests";
             case 503: return "Service Unavailable";
@@ -890,7 +896,7 @@ final class HttpServer {
         }
     }
 
-    private static byte[] readFile(File f) throws IOException {
+    static byte[] readFile(File f) throws IOException {
         java.io.FileInputStream in = new java.io.FileInputStream(f);
         try {
             return readAll(in);

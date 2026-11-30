@@ -39,6 +39,18 @@ final class AppSettings {
     final String externalHost;
     /** Get a Let's Encrypt certificate for the DuckDNS name (agrees to the CA's terms). */
     final boolean acme;
+    /** "camera" = watch and record only (default); "viewer" = viewer only, no camera; "both" = camera and viewer. */
+    final String appMode;
+    /** Camera list of the viewer, one "name=address" per line (see {@link ViewerCameras}). */
+    final String viewerCameras;
+    /** Minutes the other cameras' clocks are ahead of UTC (Japan 540). */
+    final int viewerTzMin;
+    /** Seconds between refreshes of the recording index while a viewer page is open. */
+    final int viewerPollSec;
+
+    static final String MODE_CAMERA = "camera";
+    static final String MODE_VIEWER = "viewer";
+    static final String MODE_BOTH = "both";
 
     private AppSettings(SharedPreferences p, String defaultExternalHost) {
         int[] res = parseResolution(p.getString("resolution", "640x480"));
@@ -56,7 +68,8 @@ final class AppSettings {
         useSdCard = p.getBoolean("use_sd", true);
         minFreeBytes = clamp(parseInt(p.getString("min_free_mb", "500"), 500), 100, 100_000) * 1024L * 1024L;
         port = clamp(parseInt(p.getString("port", "8080"), 8080), 1024, 65535);
-        password = p.getString("password", "");
+        password = PasswordHash.isHashed(p.getString("password", "")) || p.getString("password", "").isEmpty()
+                ? p.getString("password", "") : migratePassword(p);
         autostart = p.getBoolean("autostart", true);
         keepFront = p.getBoolean("keep_front", true);
         remoteEnabled = p.getBoolean("remote_enabled", false);
@@ -69,7 +82,32 @@ final class AppSettings {
         String h = p.getString("external_host", defaultExternalHost).trim();
         externalHost = h.matches("[A-Za-z0-9.:-]{1,253}") ? h : "";
         acme = p.getBoolean("acme", false);
+        String m = p.getString("app_mode", MODE_CAMERA);
+        appMode = MODE_VIEWER.equals(m) || MODE_BOTH.equals(m) ? m : MODE_CAMERA;
+        viewerCameras = p.getString("viewer_cameras", DEFAULT_VIEWER_CAMERAS);
+        viewerTzMin = clamp(parseInt(p.getString("viewer_tz_min", "540"), 540), -720, 840);
+        viewerPollSec = clamp(parseInt(p.getString("viewer_poll_sec", "30"), 30), 10, 600);
     }
+
+    static final String DEFAULT_VIEWER_CAMERAS = "このタブレット=self";
+
+    /** A clear-text password (from an older version or typed on the phone) is stored as a hash from now on. */
+    private static String migratePassword(SharedPreferences p) {
+        String hashed = PasswordHash.hash(p.getString("password", ""));
+        p.edit().putString("password", hashed).apply();
+        return hashed;
+    }
+
+    /** True when this tablet films and records (modes camera and both). */
+    boolean cameraEnabled() {
+        return !MODE_VIEWER.equals(appMode);
+    }
+
+    /** True when the viewer pages are served (modes viewer and both). */
+    boolean viewerEnabled() {
+        return !MODE_CAMERA.equals(appMode);
+    }
+
 
     static AppSettings load(Context context) {
         return new AppSettings(PreferenceManager.getDefaultSharedPreferences(context),
@@ -140,7 +178,9 @@ final class AppSettings {
                 && password.equals(s.password) && autostart == s.autostart && keepFront == s.keepFront
                 && remoteEnabled == s.remoteEnabled && remotePort == s.remotePort && upnp == s.upnp
                 && ddnsDomain.equals(s.ddnsDomain) && ddnsToken.equals(s.ddnsToken)
-                && externalHost.equals(s.externalHost) && acme == s.acme;
+                && externalHost.equals(s.externalHost) && acme == s.acme
+                && appMode.equals(s.appMode) && viewerCameras.equals(s.viewerCameras) && viewerTzMin == s.viewerTzMin
+                && viewerPollSec == s.viewerPollSec;
     }
 
     @Override

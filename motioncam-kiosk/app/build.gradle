@@ -30,6 +30,11 @@ android {
         targetCompatibility JavaVersion.VERSION_1_8
     }
 
+    sourceSets {
+        // The viewer screen is the PC viewer's own files, copied at build time (see syncViewerScreen).
+        main.assets.srcDirs += layout.buildDirectory.dir('generated/viewer-assets').get().asFile
+    }
+
     lint {
         // The target is intentionally old (the device never gets Android 8+).
         disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
@@ -43,3 +48,12 @@ dependencies {
     // android.jar's org.json is a stub in local unit tests (Acme parses the CA's JSON with it).
     testImplementation 'org.json:json:20231013'
 }
+
+// One copy of the viewer screen: take it from the PC viewer's embedded files at every build.
+tasks.register('syncViewerScreen', Copy) {
+    from('../../xperia-z4-motion-camera/viewer/internal/web/static') {
+        include 'index.html', 'app.js', 'timeline.js', 'style.css'
+    }
+    into layout.buildDirectory.dir('generated/viewer-assets/viewer')
+}
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'syncViewerScreen' }

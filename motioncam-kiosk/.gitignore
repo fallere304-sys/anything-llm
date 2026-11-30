@@ -4,3 +4,5 @@ local.properties
 *.iml
 .idea/
 captures/
+# the viewer screen is copied from xperia-z4-motion-camera/viewer/internal/web/static at build time
+app/src/main/assets/viewer/
