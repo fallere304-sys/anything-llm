@@ -125,7 +125,7 @@
             android:key="remote_enabled"
             android:summary="@string/pref_remote_summary"
             android:title="@string/pref_remote" />
-        <EditTextPreference
+        <com.z4motioncam.PasswordPreference
             android:defaultValue=""
             android:inputType="textPassword"
             android:key="password"
