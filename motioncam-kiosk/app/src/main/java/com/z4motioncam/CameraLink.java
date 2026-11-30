@@ -24,8 +24,8 @@ interface CameraLink {
     void serveSnapshot(OutputStream out, boolean head) throws IOException;
 
     /**
-     * Switches monitoring. With the kiosk on, the camera needs its PIN ({@code pin}, never stored here):
-     * a missing or wrong one is a {@link PinException}.
+     * Switches monitoring. The network needs no kiosk PIN; only version 1.17 cameras still ask for it
+     * ({@code pin}, never stored here) and answer a missing or wrong one with a {@link PinException}.
      */
     void setMonitoring(boolean on, String pin) throws IOException;
 

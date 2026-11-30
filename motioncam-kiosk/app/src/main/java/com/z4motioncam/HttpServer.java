@@ -58,9 +58,6 @@ final class HttpServer {
 
         void setMonitoring(boolean on);
 
-        /** Kiosk PIN gate for the monitoring switch: 0 = allowed, 1 = PIN needed, 2 = wrong PIN, 3 = locked. */
-        int checkMonitoringPin(String pin);
-
         /** Settings form (groups, fields, current values; secrets only as "set"). */
         String settingsJson();
 
@@ -401,14 +398,7 @@ final class HttpServer {
                 writeSimple(out, 400, "text/plain", "on=true|false\n".getBytes(UTF8), false);
                 return;
             }
-            // With the kiosk on, switching monitoring needs the kiosk PIN (also from a browser).
-            int gate = backend.checkMonitoringPin(form.get("pin"));
-            if (gate != 0) {
-                String why = gate == 1 ? "pin_required" : gate == 2 ? "pin_wrong" : "pin_locked";
-                writeSimple(out, gate == 3 ? 429 : 401, "application/json; charset=utf-8",
-                        ("{\"ok\":false,\"error\":\"" + why + "\"}").getBytes(UTF8), false);
-                return;
-            }
+            // No kiosk PIN here: it guards the button on the device itself, not the network.
             backend.setMonitoring(Boolean.parseBoolean(on));
             writeSimple(out, 200, "application/json; charset=utf-8",
                     ("{\"ok\":true,\"monitoring\":" + backend.monitoring() + "}").getBytes(UTF8), false);

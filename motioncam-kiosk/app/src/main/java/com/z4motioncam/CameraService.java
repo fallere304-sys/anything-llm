@@ -867,11 +867,6 @@ public class CameraService extends Service implements HttpServer.Backend {
         });
     }
 
-    @Override
-    public int checkMonitoringPin(String pin) {
-        return Kiosk.checkMonitoringPin(this, pin);
-    }
-
     UpdateManager updates() {
         return updates;
     }

@@ -48,9 +48,6 @@ public class ViewerHandlerTest {
         final FrameHub hub = new FrameHub();
         volatile boolean monitoring = true;
         volatile String state = "watching";
-        volatile String pin; // kiosk PIN, null = kiosk off
-        volatile int gateOverride = -1;
-        final AtomicInteger pinChecks = new AtomicInteger();
         String password = "";
         HttpServer server;
         volatile int maxLiveClients;
@@ -67,13 +64,6 @@ public class ViewerHandlerTest {
         @Override public String uptimeJson() { return "{}"; }
         @Override public boolean monitoring() { return monitoring; }
         @Override public void setMonitoring(boolean on) { monitoring = on; }
-        @Override public int checkMonitoringPin(String given) {
-            pinChecks.incrementAndGet();
-            if (gateOverride >= 0) return gateOverride;
-            if (pin == null) return 0;
-            if (given == null || given.isEmpty()) return 1;
-            return pin.equals(given) ? 0 : 2;
-        }
         @Override public String settingsJson() { return "{\"groups\":[]}"; }
         @Override public String updateSettings(Map<String, String> changes) { return null; }
         @Override public String updateJson() { return "{}"; }
@@ -396,7 +386,6 @@ public class ViewerHandlerTest {
                 "/viewer/api/cam/c9/live", "/viewer/api/cam/c1", "/viewer/api/nothing", "/viewer/api/cam//rec/x"}) {
             assertEquals(p, 404, get(p).status);
         }
-        assertEquals(0, remoteCam.pinChecks.get());
         assertEquals(404, post("/viewer/api/cam/c1/delete", "{}").status);
     }
 
@@ -511,42 +500,17 @@ public class ViewerHandlerTest {
     }
 
     @Test
-    public void otherCamerasPinAnswersArePassedOnAsTheyAre() throws Exception {
-        remoteCam.pin = "2468";
-        Resp none = post("/viewer/api/cam/c1/monitoring", "{\"on\":false}");
-        assertEquals(401, none.status);
-        assertEquals("pin_required", none.json().getString("error"));
-        Resp wrong = post("/viewer/api/cam/c1/monitoring", "{\"on\":false,\"pin\":\"1111\"}");
-        assertEquals(401, wrong.status);
-        assertEquals("pin_wrong", wrong.json().getString("error"));
+    public void ownAndOtherCamerasSwitchFromTheViewerWithoutAPin() throws Exception {
+        for (String cam : new String[] {"c1", "c2"}) {
+            assertEquals(200, post("/viewer/api/cam/" + cam + "/monitoring", "{\"on\":false}").status);
+            assertEquals(200, post("/viewer/api/cam/" + cam + "/monitoring", "{\"on\":true}").status);
+        }
         assertTrue(remoteCam.monitoring);
-        assertEquals(200, post("/viewer/api/cam/c1/monitoring", "{\"on\":false,\"pin\":\"2468\"}").status);
-        assertFalse(remoteCam.monitoring);
-        remoteCam.gateOverride = 3;
-        Resp locked = post("/viewer/api/cam/c1/monitoring", "{\"on\":true,\"pin\":\"2468\"}");
-        assertEquals(429, locked.status);
-        assertEquals("pin_locked", locked.json().getString("error"));
-    }
-
-    @Test
-    public void ownCameraUsesTheKiosksPinCheckInternally() throws Exception {
-        selfCam.pin = "9999";
-        int before = selfCam.pinChecks.get();
-        Resp none = post("/viewer/api/cam/c2/monitoring", "{\"on\":false}");
-        assertEquals(401, none.status);
-        assertEquals("pin_required", none.json().getString("error"));
-        assertEquals("pin_wrong", post("/viewer/api/cam/c2/monitoring", "{\"on\":false,\"pin\":\"0\"}").json().getString("error"));
         assertTrue(selfCam.monitoring);
-        assertEquals(200, post("/viewer/api/cam/c2/monitoring", "{\"on\":false,\"pin\":\"9999\"}").status);
-        assertFalse(selfCam.monitoring);
-        assertEquals(3, selfCam.pinChecks.get() - before);
-        selfCam.gateOverride = 3;
-        assertEquals(429, post("/viewer/api/cam/c2/monitoring", "{\"on\":true,\"pin\":\"9999\"}").status);
     }
 
     @Test
     public void thePinIsNotKeptAnywhere() throws Exception {
-        remoteCam.pin = "31415";
         post("/viewer/api/cam/c1/monitoring", "{\"on\":false,\"pin\":\"31415\"}");
         refreshAll();
         assertFalse(get("/viewer/api/state").text().contains("31415"));

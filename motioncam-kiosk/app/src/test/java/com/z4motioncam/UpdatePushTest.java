@@ -80,7 +80,6 @@ public class UpdatePushTest {
             @Override public String uptimeJson() { return "{}"; }
             @Override public boolean monitoring() { return true; }
             @Override public void setMonitoring(boolean on) { }
-            @Override public int checkMonitoringPin(String pin) { return 0; }
             @Override public String settingsJson() { return "{}"; }
             @Override public String updateSettings(Map<String, String> c) { return null; }
             @Override public String updateJson() { return "{\"push\":{\"open\":" + window.isOpen(nowMs) + "}}"; }

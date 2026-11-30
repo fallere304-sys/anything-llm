@@ -77,7 +77,6 @@ public class TlsIdentityTest {
             public String uptimeJson() { return "{}"; }
             public boolean monitoring() { return true; }
             public void setMonitoring(boolean on) { }
-            public int checkMonitoringPin(String pin) { return 0; }
             public String settingsJson() { return "{}"; }
             public String updateSettings(java.util.Map<String, String> c) { return null; }
             public String updateJson() { return "null"; }
@@ -168,7 +167,6 @@ public class TlsIdentityTest {
             public String uptimeJson() { return "{}"; }
             public boolean monitoring() { return true; }
             public void setMonitoring(boolean on) { }
-            public int checkMonitoringPin(String pin) { return 0; }
             public String settingsJson() { return "{}"; }
             public String updateSettings(java.util.Map<String, String> c) { return null; }
             public String updateJson() { return "null"; }

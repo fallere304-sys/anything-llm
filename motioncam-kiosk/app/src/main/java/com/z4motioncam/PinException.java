@@ -25,9 +25,4 @@ final class PinException extends IOException {
         return new PinException(code, code.equals("pin_locked") ? 429 : 401);
     }
 
-    /** From {@link HttpServer.Backend#checkMonitoringPin}: 1 = needed, 2 = wrong, 3 = locked. */
-    static PinException fromGate(int gate) {
-        return gate == 1 ? new PinException("pin_required", 401) : gate == 2 ? new PinException("pin_wrong", 401)
-                : new PinException("pin_locked", 429);
-    }
 }
