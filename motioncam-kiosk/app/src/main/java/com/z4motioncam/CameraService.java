@@ -1,5 +1,6 @@
 package com.z4motioncam;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -303,6 +304,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     public void onCreate() {
         super.onCreate();
         startForeground(NOTIFICATION_ID, buildNotification());
+        scheduleHeartbeat();
         Kiosk.sync(this); // drops a stale kiosk home screen if device ownership was removed from outside
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
@@ -453,6 +455,22 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (s.ddnsConfigured() && ddnsTls == null) ddnsTls = loadDdnsTls();
         remote = new RemoteAccess(this, s, this, ddnsTls);
         remote.start();
+    }
+
+    /**
+     * Every 5 minutes the system starts this service again (a no-op while it runs). If the app was
+     * killed, for example after an "app not responding" or a crash, monitoring comes back by itself.
+     */
+    private void scheduleHeartbeat() {
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return;
+            long every = 5 * 60_000L;
+            am.setInexactRepeating(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + every, every,
+                    PendingIntent.getService(this, 9, new Intent(this, CameraService.class), PendingIntent.FLAG_UPDATE_CURRENT));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "heartbeat not scheduled", e);
+        }
     }
 
     private void startPipeline() {
@@ -766,6 +784,11 @@ public class CameraService extends Service implements HttpServer.Backend {
                 applyPolicy();
             }
         });
+    }
+
+    @Override
+    public int checkMonitoringPin(String pin) {
+        return Kiosk.checkMonitoringPin(this, pin);
     }
 
     UpdateManager updates() {

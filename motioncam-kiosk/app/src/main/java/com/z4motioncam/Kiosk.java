@@ -27,6 +27,9 @@ final class Kiosk {
     private static final String K_PIN = "pin";
     private static final String K_FAIL = "fail";
     private static final String K_LOCKED_UNTIL = "locked_until";
+    /** The monitoring switch has its own failure count, so guessing from the network cannot lock the admin screen. */
+    private static final String K_MON_FAIL = "mon_fail";
+    private static final String K_MON_LOCKED_UNTIL = "mon_locked_until";
     private static final String K_RELEASED_UNTIL = "released_until";
     /** While an update is being installed (see {@link KioskUpdateGate}). */
     private static final String K_UPDATE_UNTIL = "update_until";
@@ -113,6 +116,23 @@ final class Kiosk {
         PinLockout.Result r = l.attempt(KioskPin.verify(pin, p.getString(K_PIN, null)), now);
         p.edit().putInt(K_FAIL, l.failures()).putLong(K_LOCKED_UNTIL, l.lockedUntil()).commit();
         return new PinCheck(r, l.remainingMs(now), l.attemptsLeft());
+    }
+
+    /**
+     * PIN gate for the monitoring on/off switch (browser, viewer or the screen's own button).
+     * 0 = allowed (kiosk off, or PIN correct), 1 = PIN needed, 2 = wrong PIN, 3 = locked.
+     */
+    static synchronized int checkMonitoringPin(Context c, String pin) {
+        if (!enabled(c)) return 0;
+        if (pin == null || pin.length() == 0) return 1;
+        SharedPreferences p = prefs(c);
+        long now = System.currentTimeMillis();
+        PinLockout l = new PinLockout(p.getInt(K_MON_FAIL, 0), p.getLong(K_MON_LOCKED_UNTIL, 0));
+        if (l.isLocked(now)) return 3;
+        PinLockout.Result r = l.attempt(KioskPin.verify(pin, p.getString(K_PIN, null)), now);
+        p.edit().putInt(K_MON_FAIL, l.failures()).putLong(K_MON_LOCKED_UNTIL, l.lockedUntil()).commit();
+        if (r == PinLockout.Result.OK) return 0;
+        return r == PinLockout.Result.LOCKED ? 3 : 2;
     }
 
     static void changePin(Context c, String newPin) {
