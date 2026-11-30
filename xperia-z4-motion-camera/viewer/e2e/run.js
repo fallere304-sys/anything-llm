@@ -484,7 +484,7 @@ async function scenarioSkip(browser) {
     const g2 = await geom(page); const tGap = t0 + 90000;
     await page.mouse.click(px(g2, tGap), py(g2, 0)); await sleep(1800);
     x = await T(page); const bl = await playerInfo(page, 'cam1');
-    check('手でタイムラインの空白に置いたときは飛ばず、黒のまま', x > tGap - 3000 && x < tGap + 4500 && bl.mode === 'black', [x - tGap, bl.mode]);
+    check('再生中は、手で空白に置いても次の録画へ飛ぶ', x > tGap + 4500 && bl.mode !== 'black', [x - tGap, bl.mode]);
     // 5) switched off: the clock runs through the gap
     await page.click('#skipGaps'); await page.click('button.speed[data-rate="10"]');
     check('オフにすると localStorage に残る', await page.evaluate(() => localStorage.getItem('z4.skipGaps')) === '0');

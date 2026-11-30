@@ -51,6 +51,21 @@
     return { covered: false, next: next };
   }
 
+  // Where a step back of `back` ms should land when time t is in no recording: near the end of the latest
+  // recording that ended before t (otherwise playback would jump straight forward again). t itself when t is
+  // inside a recording or nothing was recorded before it.
+  function backTarget(lists, t, back) {
+    var best = null;
+    for (var i = 0; i < lists.length; i++) {
+      if (covering(lists[i], t)) return t;
+      for (var k = upperBound(lists[i], t) - 1, n = 0; n < 4 && k >= 0; k--, n++) {
+        var e = lists[i][k];
+        if (endOf(e) <= t && (!best || endOf(e) > endOf(best))) best = e;
+      }
+    }
+    return best ? Math.max(best[0], endOf(best) - back) : t;
+  }
+
   // Entries overlapping [a,b]: binary search for the first candidate, then walk (draws only what is visible).
   function visible(list, a, b) {
     var out = [];
@@ -134,7 +149,7 @@
   // value for <input type="datetime-local"> in local time
   function toLocalInput(t) { var d = new Date(t); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
 
-  return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, gapInfo: gapInfo, nextAfter: nextAfter,
+  return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, gapInfo: gapInfo, backTarget: backTarget, nextAfter: nextAfter,
     following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, RATES: RATES, normRate: normRate, nextRate: nextRate, preloadLead: preloadLead, tickStep: tickStep,
     fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes, toLocalInput: toLocalInput };
 }));

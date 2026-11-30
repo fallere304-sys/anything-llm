@@ -13,7 +13,7 @@
     cams: [], players: new Map(), tl: {}, version: 0, skew: 0, lan: true, info: null,
     live: true, playing: true, anchor: { t: Date.now(), perf: performance.now() },
     view: { start: Date.now() - 3 * 3600000, span: 6 * 3600000 }, followLive: true,
-    rate: 1, skipGaps: loadSkipPref(), sawCover: false, selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
+    rate: 1, skipGaps: loadSkipPref(), selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
     prefAsked: new Map(), loadedRange: null, loading: false, dirty: false, paused: false,
   };
   // The screen may be served from a sub-path (the Android app serves it under /viewer/): all API calls are relative to it.
@@ -29,7 +29,6 @@
   function setT(t, opts) {
     opts = opts || {};
     S.anchor = { t: t, perf: performance.now() };
-    S.sawCover = false; // a place chosen by hand is shown as it is (even black); skipping is only for the clock running on
     S.live = !opts.notLive && t >= now() - 3000;
     if (S.live) S.playing = true;
     S.needDraw = true;
@@ -331,15 +330,14 @@
 
   // ---------- skipping empty stretches ----------
   // While playing, a stretch in which no camera has a recording is jumped over: the clock goes to the next
-  // recording start (of any camera). After the last recording it returns to the live picture. Only the clock
-  // running on does this: a time placed by hand in a gap stays black (sawCover is false until a recording was reached).
+  // recording start (of any camera), also when the time was chosen by hand. After the last recording it
+  // returns to the live picture. Paused or being dragged, the chosen time stays as it is.
   function autoSkip(t) {
     const lr = S.loadedRange;
     if (!S.skipGaps || !lr || lr.cams !== S.sig || S.loading || t < lr.from || t > lr.to || !S.cams.length) return;
     const g = T.gapInfo(S.cams.map((c) => listOf(c.id)), t);
-    if (g.covered) { S.sawCover = true; return; }
-    if (!S.sawCover) return;
-    if (g.next !== null && g.next < now() - 1500) { setT(g.next, { notLive: true }); S.sawCover = true; }
+    if (g.covered) return;
+    if (g.next !== null && g.next < now() - 1500) setT(g.next, { notLive: true });
     else if (g.next === null) goLive();
   }
   const skipBox = $('skipGaps');
@@ -533,7 +531,11 @@
     r = T.normRate(r); const t = curT(); S.rate = r; S.anchor = { t, perf: performance.now() }; S.needDraw = true; updateButtons();
   }
   document.querySelectorAll('.speed').forEach((b) => b.addEventListener('click', () => setRate(Number(b.dataset.rate))));
-  function step(ms) { setT(Math.min(curT() + ms, now()), { notLive: ms < 0 }); S.followLive = false; }
+  function step(ms) {
+    let t = Math.min(curT() + ms, now());
+    if (ms < 0 && S.skipGaps) t = T.backTarget(S.cams.map((c) => listOf(c.id)), t, -ms);
+    setT(t, { notLive: ms < 0 }); S.followLive = false;
+  }
   $('btnBack').onclick = () => step(-10000); $('btnFwd').onclick = () => step(10000);
   $('btnLive').onclick = goLive;
   $('btnPageL').onclick = () => { S.followLive = false; S.view.start -= S.view.span * 0.6; S.needDraw = true; loadTimeline(); };

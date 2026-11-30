@@ -78,6 +78,14 @@ t('rates and look-ahead', () => {
   assert.strictEqual(T.preloadLead(1), 45000);
   assert.ok(T.preloadLead(10) >= 120000 && T.preloadLead(5) >= T.preloadLead(2));
 });
+t('backTarget: a step back into a gap lands near the end of the recording before it', () => {
+  const a = [mk(0, 10000), mk(60000, 10000)], b = [mk(5000, 10000)];
+  assert.strictEqual(T.backTarget([a, b], 62000, 10000), 62000); // inside a recording: unchanged
+  assert.strictEqual(T.backTarget([a, b], 55000, 10000), 5000); // b ended last (15 s): 10 s before that
+  assert.strictEqual(T.backTarget([a, []], 55000, 20000), 0); // never before that recording's start
+  assert.strictEqual(T.backTarget([[mk(50000, 1000)], []], 1000, 10000), 1000); // nothing before: unchanged
+});
+
 t('gapInfo: covered by any camera means no gap; else the earliest next start', () => {
   const a = [mk(0, 10000), mk(100000, 10000)], b = [mk(5000, 20000), mk(60000, 5000)];
   assert.deepStrictEqual(T.gapInfo([a, b], 7000), { covered: true, next: null });

@@ -54,7 +54,7 @@ func TestSkipGapsControl(t *testing.T) {
 		t.Error("skip-gaps switch missing")
 	}
 	js := get(t, "/app.js")
-	for _, want := range []string{"autoSkip", "T.gapInfo", "z4.skipGaps", "S.sawCover"} {
+	for _, want := range []string{"autoSkip", "T.gapInfo", "z4.skipGaps", "T.backTarget"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("app.js lacks %q", want)
 		}
