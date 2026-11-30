@@ -13,14 +13,16 @@
     cams: [], players: new Map(), tl: {}, version: 0, skew: 0, lan: true, info: null,
     live: true, playing: true, anchor: { t: Date.now(), perf: performance.now() },
     view: { start: Date.now() - 3 * 3600000, span: 6 * 3600000 }, followLive: true,
-    selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
+    rate: 1, selectMode: false, sel: null, scrubbing: false, hidden: document.hidden, needDraw: true,
     prefAsked: new Map(), loadedRange: null, loading: false, dirty: false, paused: false,
   };
+  // The screen may be served from a sub-path (the Android app serves it under /viewer/): all API calls are relative to it.
+  const BASE = location.pathname.replace(/\/[^\/]*$/, '').replace(/\/$/, '');
   const now = () => Date.now() + S.skew;
 
   function curT() {
     if (S.live) return now();
-    if (S.playing) return S.anchor.t + (performance.now() - S.anchor.perf);
+    if (S.playing) return S.anchor.t + (performance.now() - S.anchor.perf) * S.rate;
     return S.anchor.t;
   }
   function setT(t, opts) {
@@ -57,7 +59,7 @@
       opt.method = 'POST'; opt.headers['X-Z4-Action'] = 'viewer'; opt.headers['Content-Type'] = 'application/json';
       opt.body = JSON.stringify(body || {});
     }
-    const r = await fetch(path, opt);
+    const r = await fetch(BASE + path, opt);
     let data = null;
     try { data = await r.json(); } catch (e) { /* not JSON */ }
     if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('ログインが必要です'); }
@@ -79,7 +81,8 @@
     let st;
     try { st = await api('/api/state'); } catch (e) { return; }
     S.skew = st.now - Date.now(); S.info = st; S.lan = st.lan;
-    $('btnSettings').hidden = !st.lan;
+    $('btnSettings').hidden = !st.lan && !st.settingsUrl;
+    document.body.classList.toggle('nopc', !!(st.archive && st.archive.supported === false)); // the Android app keeps no copy of recordings
     $('btnLogout').hidden = st.lan && !st.lanPassword;
     const sig = st.cameras.map((c) => c.id + '|' + c.name).join(',');
     if (sig !== S.sig) { S.sig = sig; S.cams = st.cameras; buildPlayers(); S.needDraw = true; loadTimeline(true); }
@@ -97,6 +100,7 @@
       if (st.cert) { if (st.cert.mode !== 'letsencrypt') { cls = 'warn'; txt += '（証明書: 自己署名）'; } }
       chip(txt, cls, st.cert && st.cert.lastError ? st.cert.lastError : '');
     } else chip('外部公開 オフ');
+    if (st.platform === 'android') { chip('索引 ' + st.indexed.total + '件'); return; }
     chip(st.archive.enabled ? 'パソコンに保存 オン（' + st.archive.count + '件 ' + T.fmtBytes(st.archive.bytes) + '）' : 'パソコンに保存 オフ', st.archive.enabled ? 'on' : '');
     chip('先読み ' + st.cache.count + '件 ' + T.fmtBytes(st.cache.bytes));
     chip('索引 ' + st.indexed.total + '件');
@@ -204,7 +208,7 @@
     img.style.transform = 'translate(-50%,-50%) rotate(' + r + 'deg) scale(' + s + ')';
   }
 
-  const recUrl = (id, name) => '/api/cam/' + encodeURIComponent(id) + '/rec/' + encodeURIComponent(name);
+  const recUrl = (id, name) => BASE + '/api/cam/' + encodeURIComponent(id) + '/rec/' + encodeURIComponent(name);
 
   function setSlot(p, k, rec) {
     if (p.loaded[k] === rec[3]) return;
@@ -232,7 +236,7 @@
     p.overlay.className = 'overlay'; p.overlay.textContent = ''; p.src.hidden = false;
     if (mode === 'live') {
       if (!p.liveOn && (!p.liveRetry || performance.now() - p.liveRetry > 2000)) {
-        p.img.src = '/api/cam/' + encodeURIComponent(p.id) + '/live?' + Math.floor(performance.now()); p.liveOn = true; p.liveRetry = 0;
+        p.img.src = BASE + '/api/cam/' + encodeURIComponent(p.id) + '/live?' + Math.floor(performance.now()); p.liveOn = true; p.liveRetry = 0;
       }
       if (c.conn === 'down') { p.overlay.className = 'overlay dark'; p.overlay.textContent = 'カメラに接続できません。再接続を続けています…'; }
       else if (!p.img.naturalWidth || (c.viewers > 0 && !c.liveConnected)) { p.overlay.className = 'overlay dark'; p.overlay.textContent = '映像を読み込み中…'; }
@@ -258,22 +262,23 @@
     if (p.err[a] && performance.now() - p.err[a] > 3000) { p.loaded[a] = null; setSlot(p, a, rec); }
     if (p.err[a]) { p.overlay.className = 'overlay dark'; p.overlay.textContent = '録画を読み込めません。再試行しています…'; }
     else if (v.readyState >= 1) {
-      const act = T.syncAction(v.currentTime, want, S.playing && !S.scrubbing);
-      if (act.seek != null && !v.seeking) { try { v.currentTime = Math.max(0, act.seek); } catch (e) { /* not seekable yet */ } }
+      const act = T.syncAction(v.currentTime, want, S.playing && !S.scrubbing, S.rate);
+      const ended = isFinite(v.duration) && want > v.duration + 0.05; // the recording is shorter than the clock says: hold the last frame
+      if (act.seek != null && !v.seeking && !ended) { try { v.currentTime = Math.max(0, act.seek); } catch (e) { /* not seekable yet */ } }
       if (Math.abs(v.playbackRate - act.rate) > 0.001) v.playbackRate = act.rate;
-      if (S.playing && !S.scrubbing) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
+      if (S.playing && !S.scrubbing && !ended) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
       if (v.readyState < 3 && S.playing && !v.paused && !v.seeking) { p.overlay.className = 'overlay'; p.overlay.textContent = '読み込み中…'; }
     }
     p.src.textContent = (rec[2] & T.FLAG_CAM) ? ((rec[2] & T.FLAG_PC) ? '録画（カメラ上・パソコンにも保存）' : '録画（カメラ上）') : '録画（パソコンに保存済み）';
     p.src.className = 'src badge' + ((rec[2] & T.FLAG_CAM) ? '' : ' pc');
     // read-ahead: when the end is near, the next recording is loaded into the other slot
     const nxt = T.nextAfter(list, rec[0]);
-    if (nxt && !(nxt[2] & T.FLAG_REC) && nxt[0] - T.endOf(rec) < 60000 && T.endOf(rec) - t < 45000) setSlot(p, 1 - a, nxt);
+    if (nxt && !(nxt[2] & T.FLAG_REC) && nxt[0] - T.endOf(rec) < 60000 && T.endOf(rec) - t < T.preloadLead(S.rate)) setSlot(p, 1 - a, nxt);
   }
 
   // ---------- read-ahead requests to the viewer program ----------
   function prefetchTick() {
-    if (S.live || S.hidden) return;
+    if (S.live || S.hidden || (S.info && S.info.platform === 'android')) return; // the app keeps no read-ahead cache
     const t = curT(), tn = performance.now();
     for (const [k, v] of S.prefAsked) if (tn - v > 120000) S.prefAsked.delete(k);
     for (const p of S.players.values()) {
@@ -303,7 +308,7 @@
     const clk = T.fmtDate(t) + ' ';
     if (clk !== $('clockDate').textContent) $('clockDate').textContent = clk;
     $('clockTime').textContent = T.fmtClock(t, true);
-    const mb = $('modeBadge'), txt = S.live ? 'ライブ' : S.playing ? '再生中' : '一時停止';
+    const mb = $('modeBadge'), txt = S.live ? 'ライブ' : S.playing ? '再生中' + (S.rate !== 1 ? ' ×' + S.rate : '') : '一時停止';
     if (mb.textContent !== txt) { mb.textContent = txt; mb.className = 'badge' + (S.live ? ' live' : ''); updateButtons(); }
     if (S.needDraw || (S.playing && performance.now() - (S.lastDraw || 0) > 200)) draw();
     requestAnimationFrame(frame);
@@ -323,6 +328,7 @@
     $('btnLive').classList.toggle('active', S.live);
     document.querySelectorAll('.zoom').forEach((b) => b.classList.toggle('active', Math.abs(Number(b.dataset.span) - S.view.span) < 1000));
     $('btnSelect').classList.toggle('active', S.selectMode);
+    document.querySelectorAll('.speed').forEach((b) => b.classList.toggle('active', Number(b.dataset.rate) === S.rate));
   }
 
   // ---------- timeline canvas ----------
@@ -452,7 +458,7 @@
     if (tip.dataset.key !== c.id + e[3]) {
       tip.dataset.key = c.id + e[3]; tip.textContent = '';
       const where = (e[2] & 1) ? ((e[2] & 2) ? 'カメラ上・パソコンにも保存' : 'カメラ上のみ') : 'パソコンに保存済み（カメラからは削除済み）';
-      const img = h('img', { alt: '' }); img.onerror = () => img.remove(); img.src = '/api/cam/' + c.id + '/thumb/' + encodeURIComponent(e[3]);
+      const img = h('img', { alt: '' }); img.onerror = () => img.remove(); img.src = BASE + '/api/cam/' + c.id + '/thumb/' + encodeURIComponent(e[3]);
       tip.append(img, h('div', { text: c.name + '  ' + T.fmtFull(e[0]) }), h('div', { text: '長さ ' + T.fmtDur(e[1]) + '  ' + T.fmtBytes(e[4]) }), h('div', { text: where + ((e[2] & 4) ? '（録画中）' : '') }));
     }
     tip.hidden = false;
@@ -468,6 +474,11 @@
     if (S.live) return;
     const t = curT(); S.playing = !S.playing; S.anchor = { t, perf: performance.now() }; S.needDraw = true; updateButtons();
   }
+  // Changing the speed re-anchors the clock so the picture does not jump.
+  function setRate(r) {
+    r = T.normRate(r); const t = curT(); S.rate = r; S.anchor = { t, perf: performance.now() }; S.needDraw = true; updateButtons();
+  }
+  document.querySelectorAll('.speed').forEach((b) => b.addEventListener('click', () => setRate(Number(b.dataset.rate))));
   function step(ms) { setT(Math.min(curT() + ms, now()), { notLive: ms < 0 }); S.followLive = false; }
   $('btnBack').onclick = () => step(-10000); $('btnFwd').onclick = () => step(10000);
   $('btnLive').onclick = goLive;
@@ -485,12 +496,15 @@
     else if (ev.key === 'ArrowLeft') { ev.preventDefault(); step(ev.shiftKey ? -60000 : ev.ctrlKey ? -600000 : -10000); }
     else if (ev.key === 'ArrowRight') { ev.preventDefault(); step(ev.shiftKey ? 60000 : ev.ctrlKey ? 600000 : 10000); }
     else if (ev.key === 'l' || ev.key === 'L') goLive();
+    else if (ev.key === '[') setRate(T.nextRate(S.rate, -1));
+    else if (ev.key === ']') setRate(T.nextRate(S.rate, 1));
     else if (ev.key === 'Escape' && S.sel) { S.sel = null; S.needDraw = true; }
   });
-  document.addEventListener('visibilitychange', () => { S.hidden = document.hidden; if (!S.hidden) { S.anchor = { t: curT(), perf: performance.now() }; } });
+  document.addEventListener('visibilitychange', () => { S.hidden = document.hidden; if (!S.hidden) { S.anchor = { t: curT(), perf: performance.now() }; pollState(); } });
 
   // ---------- settings ----------
   async function openSettings(first) {
+    if (S.info && S.info.settingsUrl) { location.href = S.info.settingsUrl; return; } // the app has its own settings page
     let cfg;
     try { cfg = await api('/api/settings'); } catch (e) { toast(e.message, true); return; }
     const d = $('dlgSettings'); d.textContent = '';
@@ -558,7 +572,8 @@
     const a = S.sel ? S.sel.a : now() - 24 * 3600000, b = S.sel ? S.sel.b : now();
     const from = h('input', { type: 'datetime-local', step: 1, value: T.toLocalInput(a) }), to = h('input', { type: 'datetime-local', step: 1, value: T.toLocalInput(b) });
     const camBoxes = S.cams.map((c) => { const i = h('input', { type: 'checkbox', value: c.id }); i.checked = true; return [i, h('label', { class: 'check' }, i, c.name)]; });
-    const scopeOpts = [['camera', 'カメラ上の録画'], ['pc', 'パソコンに保存した録画'], ['both', '両方']];
+    const noPc = S.info && S.info.archive && S.info.archive.supported === false;
+    const scopeOpts = noPc ? [['camera', 'カメラ上の録画']] : [['camera', 'カメラ上の録画'], ['pc', 'パソコンに保存した録画'], ['both', '両方']];
     const radios = scopeOpts.map(([v, l], k) => { const r = h('input', { type: 'radio', name: 'scope', value: v }); r.checked = k === 0; return [r, h('label', { class: 'check' }, r, l)]; });
     const out = h('div'), err = h('p', { class: 'err' }), ok = h('input', { type: 'checkbox' });
     const btnDel = h('button', { class: 'btn danger', type: 'button', text: '削除する', disabled: true });
@@ -605,7 +620,7 @@
     await pollState();
     if (started) return; started = true;
     loadTimeline(true); updateButtons();
-    setInterval(pollState, 3000); setInterval(prefetchTick, 2500);
+    setInterval(() => { if (!S.hidden) pollState(); }, 3000); // a hidden tab asks for nothing (the app's cameras rest) setInterval(prefetchTick, 2500);
     requestAnimationFrame(frame);
   }
   start();

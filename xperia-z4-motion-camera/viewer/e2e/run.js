@@ -51,7 +51,7 @@ const setView = (page, start, span) => page.evaluate(([s, sp]) => { const S = wi
 const state = (page) => page.evaluate(() => { const S = window.__z4; return { live: S.live, playing: S.playing, T: S.live ? Date.now() + S.skew : S.playing ? S.anchor.t + performance.now() - S.anchor.perf : S.anchor.t }; });
 const playerInfo = (page, id) => page.evaluate((id) => {
   const p = window.__z4.players.get(id), v = p.v[p.active], S = window.__z4;
-  const T = S.live ? 0 : S.playing ? S.anchor.t + performance.now() - S.anchor.perf : S.anchor.t;
+  const T = S.live ? 0 : S.playing ? S.anchor.t + (performance.now() - S.anchor.perf) * S.rate : S.anchor.t;
   const e = (S.tl[id] && S.tl[id].list.find((x) => x[3] === p.loaded[p.active])) || null;
   return { recStart: e ? e[0] : null, mode: p.mode, name: p.loaded[p.active], other: p.loaded[1 - p.active], cur: v.currentTime, paused: v.paused, vw: v.videoWidth, ready: v.readyState, hidden: v.hidden, imgHidden: p.img.hidden, imgW: p.img.naturalWidth, overlay: p.overlay.textContent, src: p.src.textContent, T, otherReady: p.v[1 - p.active].readyState, rate: v.playbackRate };
 }, id);
@@ -402,6 +402,53 @@ async function scenarioFirstRunAndLogin(browser) {
   } finally { env.stop(); }
 }
 
+async function scenarioSpeed(browser) {
+  console.log('== 再生速度（1・2・3・5・10倍）');
+  const env = await H.start({ cameras: 3 });
+  try {
+    const { ctx, page } = await openPage(browser, env.url);
+    await waitFor(page, () => document.querySelectorAll('.cam').length === 3 && ['cam1', 'cam2', 'cam3'].every((i) => window.__z4.tl[i] && window.__z4.tl[i].list.length > 0));
+    await sleep(1000);
+    const t0 = await chainStart(page);
+    const labels = await page.$$eval('button.speed', (bs) => bs.map((b) => b.textContent));
+    check('速度ボタン 1倍・2倍・3倍・5倍・10倍がある', labels.join() === '1倍,2倍,3倍,5倍,10倍', labels);
+    const T = (p) => p.evaluate(() => { const S = window.__z4; return S.live ? Date.now() + S.skew : S.playing ? S.anchor.t + (performance.now() - S.anchor.perf) * S.rate : S.anchor.t; });
+    const jump = async (t) => page.evaluate((t) => { const S = window.__z4; S.live = false; S.playing = true; S.followLive = false; S.anchor = { t, perf: performance.now() }; S.view.start = t - 120000; S.needDraw = true; }, t);
+    // 5x via the button: the clock runs five times faster and every camera follows the same clock
+    await page.click('button.speed[data-rate="5"]');
+    check('ボタンで 5 倍になり、押したボタンが強調される', await page.evaluate(() => window.__z4.rate === 5 && document.querySelector('button.speed.active').textContent === '5倍'));
+    await jump(t0 + 1000); await sleep(400);
+    const ta = await T(page); await sleep(2000); const tb = await T(page);
+    check('時計が約 5 倍で進む（2 秒で約 10 秒）', Math.abs((tb - ta) - 10000) < 1500, tb - ta);
+    const a1 = await playerInfo(page, 'cam1'), a2 = await playerInfo(page, 'cam2');
+    check('動画の再生速度が約 5 倍で、時計とのずれが小さい（カメラ1・2）', a1.mode === 'rec' && a2.mode === 'rec' && a1.rate > 4 && a1.rate < 6 && Math.abs(a1.cur - (a1.T - a1.recStart) / 1000) < 3 && Math.abs(a2.cur - (a2.T - (a2.recStart)) / 1000) < 3, { r1: a1.rate, d1: a1.cur - (a1.T - a1.recStart) / 1000, d2: a2.cur - (a2.T - a2.recStart) / 1000 });
+    // across recording boundaries (10 s clips): after about 7 s of real time the chain has been crossed
+    await sleep(2500);
+    const names = await page.evaluate(() => { const p = window.__z4.players.get('cam1'); return [p.loaded[p.active], p.loaded[1 - p.active]]; });
+    const c1 = await playerInfo(page, 'cam1'), c2 = await playerInfo(page, 'cam2');
+    check('5 倍でも録画の切り替えを越えて再生が続く', c1.recStart !== a1.recStart && (c1.mode === 'rec' || c1.mode === 'black'), { before: a1.recStart, after: c1.recStart, names });
+    check('切り替え後も 2 台が時計と合っている', [c1, c2].every((c) => c.mode !== 'rec' || Math.abs(c.cur - (c.T - c.recStart) / 1000) < 3), [c1.cur, (c1.T - c1.recStart) / 1000, c2.cur, (c2.T - c2.recStart) / 1000]);
+    // keys [ ] step through the speeds; 10x
+    await page.keyboard.press(']'); await sleep(100);
+    check('] キーで 5 倍の次の 10 倍になる', await page.evaluate(() => window.__z4.rate) === 10);
+    await page.keyboard.press(']'); check('10 倍より上には行かない', await page.evaluate(() => window.__z4.rate) === 10);
+    await jump(t0 + 500); await sleep(300);
+    const p0 = await T(page); await sleep(1500); const p1 = await T(page);
+    check('10 倍で時計が約 10 倍', Math.abs((p1 - p0) - 15000) < 2500, p1 - p0);
+    const d1 = await playerInfo(page, 'cam1');
+    check('10 倍でも映像が再生されている', d1.mode === 'rec' && !d1.paused && d1.rate > 8, [d1.mode, d1.paused, d1.rate]);
+    for (let i = 0; i < 4; i++) await page.keyboard.press('[');
+    check('[ キーで 5 倍・3 倍・2 倍・1 倍へ戻る', await page.evaluate(() => window.__z4.rate) === 1);
+    // changing the speed does not move the clock
+    await jump(t0 + 4000); await sleep(200); const q0 = await T(page);
+    await page.click('button.speed[data-rate="3"]'); const q1 = await T(page);
+    check('速度を変えても時刻は飛ばない', Math.abs(q1 - q0) < 600, q1 - q0);
+    check('一時停止中は時計が進まない', await (async () => { await page.keyboard.press('Space'); const x = await T(page); await sleep(600); return Math.abs(await T(page) - x) < 5; })());
+    await shot(page, '15-speed');
+    await ctx.close();
+  } finally { env.stop(); }
+}
+
 async function scenarioMobile(browser) {
   console.log('== スマホ（縦画面）');
   const env = await H.start({ cameras: 3 });
@@ -423,7 +470,7 @@ async function scenarioMobile(browser) {
 (async () => {
   H.build();
   const only = process.argv.slice(2);
-  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, mobile: scenarioMobile };
+  const all = { main: scenarioMain, bulk: scenarioBulk, scale: scenarioScale, first: scenarioFirstRunAndLogin, speed: scenarioSpeed, mobile: scenarioMobile };
   const browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required'] });
   global.__browser = browser;
   for (const k of Object.keys(all)) if (!only.length || only.includes(k)) await all[k](browser);

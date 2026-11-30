@@ -63,6 +63,21 @@ t('syncAction: seek on big drift, rate on small, none when close', () => {
   assert.strictEqual(T.syncAction(3, 10, false).seek, 10);
   assert.strictEqual(T.syncAction(10, 10.01, false).seek, null);
 });
+t('syncAction at higher speeds: tolerance and playbackRate scale with the speed', () => {
+  assert.deepStrictEqual(T.syncAction(10, 10.3, true, 5), { seek: null, rate: 5 }); // 0.3 s of video at 5x is below 0.6 s
+  assert.strictEqual(T.syncAction(10, 14, true, 5).seek, 14);
+  assert.strictEqual(T.syncAction(10, 14, true, 5).rate, 5);
+  const slow = T.syncAction(11, 10, true, 5); // ahead: slower than 5x, but near it
+  assert.ok(slow.seek === null && slow.rate < 5 && slow.rate > 4);
+  assert.ok(T.syncAction(10, 11.5, true, 10).rate > 10 && T.syncAction(10, 11.5, true, 10).rate <= 16);
+  assert.deepStrictEqual(T.syncAction(10, 10, true, 7), { seek: null, rate: 1 }); // unknown speeds fall back to 1x
+});
+t('rates and look-ahead', () => {
+  assert.deepStrictEqual(T.RATES, [1, 2, 3, 5, 10]);
+  assert.strictEqual(T.nextRate(3, 1), 5); assert.strictEqual(T.nextRate(10, 1), 10); assert.strictEqual(T.nextRate(1, -1), 1);
+  assert.strictEqual(T.preloadLead(1), 45000);
+  assert.ok(T.preloadLead(10) >= 120000 && T.preloadLead(5) >= T.preloadLead(2));
+});
 t('tickStep gives readable spacing', () => {
   assert.strictEqual(T.tickStep(3600000, 1100), 600000);
   assert.strictEqual(T.tickStep(7 * 86400000, 1100), 86400000);

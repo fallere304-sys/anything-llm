@@ -27,6 +27,14 @@
       <button id="btnLive" class="btn live" title="いまの映像に戻る（Lキー）">● ライブ</button>
     </div>
     <div id="clock" aria-live="off"><span id="clockDate"></span> <b id="clockTime"></b> <span id="modeBadge" class="badge"></span></div>
+    <div class="group" id="speedBtns" title="再生速度（[ ] キーでも変えられます。ライブは等倍です）">
+      <span class="dim">速度</span>
+      <button class="btn speed" data-rate="1">1倍</button>
+      <button class="btn speed" data-rate="2">2倍</button>
+      <button class="btn speed" data-rate="3">3倍</button>
+      <button class="btn speed" data-rate="5">5倍</button>
+      <button class="btn speed" data-rate="10">10倍</button>
+    </div>
     <div class="group" id="zoomBtns">
       <button class="btn zoom" data-span="3600000">1時間</button>
       <button class="btn zoom" data-span="21600000">6時間</button>
@@ -48,8 +56,8 @@
   </section>
   <div id="legend">
     <span><i class="sw onlycam"></i>カメラ上</span>
-    <span><i class="sw both"></i>カメラ上＋パソコンに保存済み</span>
-    <span><i class="sw pc"></i>パソコンに保存済み（カメラからは削除済み）</span>
+    <span class="pcleg"><i class="sw both"></i>カメラ上＋パソコンに保存済み</span>
+    <span class="pcleg"><i class="sw pc"></i>パソコンに保存済み（カメラからは削除済み）</span>
     <span><i class="sw rec"></i>録画中</span>
     <span class="hint">ドラッグ／クリックで時刻を移動・ホイールで左右・Ctrl＋ホイールで拡大縮小・上の目盛りをドラッグで表示範囲を移動</span>
   </div>

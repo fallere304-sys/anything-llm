@@ -65,15 +65,32 @@
   // Seconds into the recording for time t.
   function offsetSec(e, t) { return (t - e[0]) / 1000; }
 
+  // Playback speeds offered on the screen. The clock runs `rate` times faster than real time and every
+  // <video> follows it, so all cameras stay on one time axis.
+  var RATES = [1, 2, 3, 5, 10];
+  function normRate(r) { r = Number(r); return RATES.indexOf(r) >= 0 ? r : 1; }
+  function nextRate(r, dir) {
+    var i = RATES.indexOf(normRate(r)) + (dir < 0 ? -1 : 1);
+    return RATES[Math.max(0, Math.min(RATES.length - 1, i))];
+  }
+  // How far (timeline ms) before the end of a recording the next one is loaded into the standby slot.
+  // The higher the speed, the less real time is left, so the look-ahead grows with it (about 12 s real time).
+  function preloadLead(rate) { return Math.max(45000, normRate(rate) * 12000); }
+  // Seconds of a recording that a seek takes to be useful: hold the last frame instead of seeking past the end.
+  var MAX_VIDEO_RATE = 16;
+
   // Drift handling for one <video>: returns {seek: seconds|null, rate: number}.
-  // Small drift is absorbed by a slightly faster/slower playbackRate, large drift by a seek.
-  function syncAction(cur, want, playing) {
+  // `cur`/`want` are video seconds; `rate` is the playback speed (default 1). Small drift is absorbed by a
+  // slightly faster/slower playbackRate, large drift by a seek. At higher speeds the video moves `rate` seconds
+  // per second, so the tolerances (in video seconds) scale with it and the correction is relative.
+  function syncAction(cur, want, playing, rate) {
+    var r = normRate(rate || 1);
     var diff = cur - want; // >0: video is ahead of the clock
     var ad = Math.abs(diff);
     if (!playing) return { seek: ad > 0.04 ? want : null, rate: 1 };
-    if (ad > 0.6) return { seek: want, rate: 1 };
-    if (ad > 0.12) return { seek: null, rate: Math.max(0.85, Math.min(1.15, 1 - diff * 0.6)) };
-    return { seek: null, rate: 1 };
+    if (ad > 0.6 * r) return { seek: want, rate: r };
+    if (ad > 0.12 * r) return { seek: null, rate: Math.min(MAX_VIDEO_RATE, r * Math.max(0.85, Math.min(1.15, 1 - diff / r * 0.6))) };
+    return { seek: null, rate: r };
   }
 
   var STEPS = [1, 5, 10, 15, 30, 60, 300, 600, 900, 1800, 3600, 7200, 21600, 43200, 86400, 172800, 604800].map(function (s) { return s * 1000; });
@@ -104,6 +121,6 @@
   function toLocalInput(t) { var d = new Date(t); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
 
   return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, nextAfter: nextAfter,
-    following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, tickStep: tickStep,
+    following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, RATES: RATES, normRate: normRate, nextRate: nextRate, preloadLead: preloadLead, tickStep: tickStep,
     fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes, toLocalInput: toLocalInput };
 }));
