@@ -1,9 +1,9 @@
 {
   "package": "com.z4motioncam",
-  "versionCode": 21,
-  "versionName": "1.20",
-  "apk": "motioncam-kiosk-1.20.apk",
-  "sha256": "6c2e8c08fffbe514f2e627974227cae56650145c8ef87f98a48fd9149823c221",
-  "size": 238587,
-  "notes": "Android 6以降は端末にさわらずに更新"
+  "versionCode": 22,
+  "versionName": "1.21",
+  "apk": "motioncam-kiosk-1.21.apk",
+  "sha256": "2831d4216e9136dc90735b79d97eaed30d3764021c4b82d30e2f358a04e53b54",
+  "size": 242683,
+  "notes": "画面を完全に消す設定、給電不足の警告、視聴数の残りを修正"
 }
