@@ -224,5 +224,10 @@
             android:key="keep_front"
             android:summary="@string/pref_keep_front_summary"
             android:title="@string/pref_keep_front" />
+        <CheckBoxPreference
+            android:defaultValue="false"
+            android:key="screen_off"
+            android:summary="@string/pref_screen_off_summary"
+            android:title="@string/pref_screen_off" />
     </PreferenceCategory>
 </PreferenceScreen>

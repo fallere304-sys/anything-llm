@@ -331,6 +331,7 @@ public class MainActivity extends Activity {
         getWindow().setAttributes(lp);
         blackout.setVisibility(dim ? View.VISIBLE : View.GONE);
         ui.removeCallbacks(this.dim);
+        holdScreen(dim);
         if (dim) {
             ui.removeCallbacks(refresh);
             preview.setImageDrawable(null); // free the bitmap; nothing is drawn while dark
@@ -339,6 +340,15 @@ public class MainActivity extends Activity {
             ui.postDelayed(this.dim, AppSettings.DIM_TIMEOUT_MS);
             tick = 0;
             refresh.run();
+        }
+    }
+
+    /** Dark and "screen off" asked for: stop holding the screen on, so the device's timeout switches it off. */
+    private void holdScreen(boolean dark) {
+        if (needsCamera() && !(dark && ScreenOff.wanted(this))) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
     }
 

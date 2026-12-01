@@ -59,6 +59,7 @@ final class SettingsSpec {
             new Field("acme", Type.BOOL, "false", null, 0, 0, true),
             new Field("autostart", Type.BOOL, "true", null, 0, 0, false),
             new Field("keep_front", Type.BOOL, "true", null, 0, 0, false),
+            new Field("screen_off", Type.BOOL, "false", null, 0, 0, false),
             new Field("low_batt_pause", Type.INT, "18", null, 0, 50, false),
             new Field("low_batt_resume", Type.INT, "50", null, 10, 100, false),
             new Field("quiet_enabled", Type.BOOL, "true", null, 0, 0, false),

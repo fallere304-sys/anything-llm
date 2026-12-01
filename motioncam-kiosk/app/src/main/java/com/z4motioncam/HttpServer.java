@@ -552,6 +552,8 @@ final class HttpServer {
         }
     }
 
+    private static final long LIVE_IDLE_END_MS = 20_000L;
+
     private void serveMjpeg(OutputStream out, boolean head) throws IOException {
         synchronized (this) {
             if (streams >= MAX_STREAMS) {
@@ -570,12 +572,16 @@ final class HttpServer {
             out.flush();
             if (head) return;
             long seq = -1;
+            long lastFrame = System.currentTimeMillis();
             while (running) {
                 FrameHub.Frame f = hub.await(seq, 5000);
                 if (f == null) {
-                    if (!running) break;
+                    // With the camera off nothing is written, so a viewer that left is never noticed:
+                    // end the stream (the page asks again).
+                    if (!running || System.currentTimeMillis() - lastFrame > LIVE_IDLE_END_MS) break;
                     continue;
                 }
+                lastFrame = System.currentTimeMillis();
                 seq = f.seq;
                 out.write(("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
                         + f.jpeg.length + "\r\n\r\n").getBytes(UTF8));

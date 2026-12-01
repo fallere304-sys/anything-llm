@@ -50,7 +50,7 @@ final class SettingsApi {
                 {R.string.pref_cat_power, new String[] {"low_batt_pause", "low_batt_resume", "quiet_enabled", "quiet_start",
                         "quiet_end", "quiet_keep_pct"}},
                 {R.string.pref_cat_update, new String[] {"update_auto", "update_url", "update_sha256"}},
-                {R.string.pref_cat_system, new String[] {"autostart", "keep_front"}},
+                {R.string.pref_cat_system, new String[] {"autostart", "keep_front", "screen_off"}},
         };
         StringBuilder sb = new StringBuilder("{\"groups\":[");
         for (int g = 0; g < groups.length; g++) {
@@ -125,6 +125,7 @@ final class SettingsApi {
             case "ddns_token": return R.string.pref_ddns_token;
             case "acme": return R.string.pref_acme;
             case "keep_front": return R.string.pref_keep_front;
+            case "screen_off": return R.string.pref_screen_off;
             case "detect_mode": return R.string.pref_detect_mode;
             case "person_sens": return R.string.pref_person_sens;
             case "low_batt_pause": return R.string.pref_low_batt_pause;

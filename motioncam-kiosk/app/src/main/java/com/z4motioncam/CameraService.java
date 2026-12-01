@@ -70,6 +70,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     private PowerManager.WakeLock screenOn;
     private final KeepFront keepFront = new KeepFront();
     private boolean wasVisible = true;
+    private final DrainWatch drainWatch = new DrainWatch();
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
 
@@ -120,6 +121,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void run() {
             main.postDelayed(this, FRONT_CHECK_MS);
             boolean interactive = power.isInteractive();
+            ScreenOff.sync(CameraService.this); // follows the setting (changed here or from a browser)
             if (Kiosk.endUpdateWindowIfDue(CameraService.this, false)) {
                 // The room made for the installer ran out (the update was not installed): close the kiosk again.
                 uptime.event("更新の導入の待ち時間が終わったので、キオスクを閉じました");
@@ -146,6 +148,10 @@ public class CameraService extends Service implements HttpServer.Backend {
             wasVisible = visible;
             // Viewer-only mode lets the screen sleep: nothing needs to stay in front.
             if (!settings.keepFront || !settings.cameraEnabled()) return;
+            if (!interactive && ScreenOff.wanted(CameraService.this)) {
+                keepFront.reset(); // switched off on purpose: do not wake it
+                return;
+            }
             // Pinned kiosk: other apps cannot cover the app, so only a sleeping screen needs a reaction.
             // Kiosk on but not pinned (a simple kiosk left by the system gesture): the normal check applies.
             // Temporarily released: leave everything alone until the release ends (settings may be open).
@@ -331,6 +337,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void run() {
             uptime.beat(snapshot());
+            String drain = drainWatch.observe(SystemClock.elapsedRealtime(), batteryPct, charging);
+            if (drain != null) uptime.event(drain);
             main.postDelayed(this, UptimeLog.BEAT_MS);
         }
     };
