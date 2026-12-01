@@ -51,6 +51,7 @@ final class SettingsApi {
                         "quiet_end", "quiet_keep_pct"}},
                 {R.string.pref_cat_update, new String[] {"update_auto", "update_url", "update_sha256"}},
                 {R.string.pref_cat_system, new String[] {"autostart", "keep_front", "screen_off"}},
+                {R.string.pref_cat_notify, new String[] {"notify_url", "notify_secret"}},
         };
         StringBuilder sb = new StringBuilder("{\"groups\":[");
         for (int g = 0; g < groups.length; g++) {
@@ -137,6 +138,8 @@ final class SettingsApi {
             case "update_auto": return R.string.pref_update_auto;
             case "update_url": return R.string.pref_update_url;
             case "update_sha256": return R.string.pref_update_sha256;
+            case "notify_url": return R.string.pref_notify_url;
+            case "notify_secret": return R.string.pref_notify_secret;
             case "app_mode": return R.string.pref_app_mode;
             case "viewer_cameras": return R.string.pref_viewer_cameras;
             case "viewer_tz_min": return R.string.pref_viewer_tz;

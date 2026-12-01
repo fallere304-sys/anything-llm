@@ -67,6 +67,9 @@
     <string name="pref_acme_summary">DuckDNS の設定が必要です。Google スプレッドシートのビューアから見るときに必要で、ブラウザの警告も出なくなります。オンにすると Let\'s Encrypt の利用規約に同意したことになります</string>
     <string name="pref_cat_system">システム</string>
     <string name="pref_autostart">端末起動時に自動で開始</string>
+    <string name="pref_cat_notify">通知</string>
+    <string name="pref_notify_url">通知先URL（Google Apps Script の …/exec）</string>
+    <string name="pref_notify_secret">通知の合言葉</string>
     <string name="pref_screen_off">30秒後に画面を完全に消す</string>
     <string name="pref_screen_off_summary">バックライトも消して電池の消費を減らします。点けるのはタッチではなく電源ボタンです（キオスクの端末で使えます）</string>
     <string name="pref_keep_front">画面を点けたまま前面に保つ（推奨）</string>

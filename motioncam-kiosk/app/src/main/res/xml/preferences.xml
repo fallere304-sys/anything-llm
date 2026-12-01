@@ -214,6 +214,19 @@
             android:title="@string/pref_update_sha256" />
     </PreferenceCategory>
 
+    <PreferenceCategory android:title="@string/pref_cat_notify">
+        <EditTextPreference
+            android:defaultValue=""
+            android:inputType="textUri"
+            android:key="notify_url"
+            android:title="@string/pref_notify_url" />
+        <EditTextPreference
+            android:defaultValue=""
+            android:inputType="textPassword"
+            android:key="notify_secret"
+            android:title="@string/pref_notify_secret" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/pref_cat_system">
         <CheckBoxPreference
             android:defaultValue="true"

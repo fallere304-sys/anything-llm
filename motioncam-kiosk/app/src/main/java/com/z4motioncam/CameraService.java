@@ -71,6 +71,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     private final KeepFront keepFront = new KeepFront();
     private boolean wasVisible = true;
     private final DrainWatch drainWatch = new DrainWatch();
+    private final Alerts alerts = new Alerts();
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
 
@@ -122,6 +123,7 @@ public class CameraService extends Service implements HttpServer.Backend {
             main.postDelayed(this, FRONT_CHECK_MS);
             boolean interactive = power.isInteractive();
             ScreenOff.sync(CameraService.this); // follows the setting (changed here or from a browser)
+            confirmNotifySetup();
             if (Kiosk.endUpdateWindowIfDue(CameraService.this, false)) {
                 // The room made for the installer ran out (the update was not installed): close the kiosk again.
                 uptime.event("更新の導入の待ち時間が終わったので、キオスクを閉じました");
@@ -338,7 +340,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void run() {
             uptime.beat(snapshot());
             String drain = drainWatch.observe(SystemClock.elapsedRealtime(), batteryPct, charging);
-            if (drain != null) uptime.event(drain);
+            if (drain != null) {
+                uptime.event(drain);
+                alert("drain", "充電中なのに電池が減っています", drain);
+            }
+            String low = alerts.lowBattery(batteryPct);
+            if (low != null) alert("low", "電池が少なくなっています", low);
             main.postDelayed(this, UptimeLog.BEAT_MS);
         }
     };
@@ -701,7 +708,10 @@ public class CameraService extends Service implements HttpServer.Backend {
         policy.setConfig(loadPolicyConfig());
         MonitorPolicy.Decision d = policy.evaluate(in);
         decision = d;
-        for (String e : d.events) uptime.event(e);
+        for (String e : d.events) {
+            uptime.event(e);
+            if (e.contains("電池") && e.contains("一時停止しました")) alert("stopped", "監視を一時停止しました", e);
+        }
         String state = policy.serialize();
         if (!state.equals(savedPolicyState)) {
             savedPolicyState = state;
@@ -740,6 +750,42 @@ public class CameraService extends Service implements HttpServer.Backend {
     }
 
     /** TLS for the DuckDNS update: Android 5-7 lack some current root CAs, so bundled ones are added. */
+    /** Mails a warning when a destination is set up; never blocks the caller. */
+    private void alert(String kind, String subject, String text) {
+        SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        final String url = p.getString("notify_url", "");
+        final String secret = p.getString("notify_secret", "");
+        if (!Notifier.validUrl(url) || secret.isEmpty() || !alerts.allow(kind, SystemClock.elapsedRealtime())) return;
+        final String title = Build.MODEL + ": " + subject;
+        final String body = text + "\n\n端末: " + Build.MODEL + "\n時刻: "
+                + new SimpleDateFormat("M/d HH:mm", Locale.US).format(new Date())
+                + "\n電池: " + batteryPct + "% " + powerState;
+        if (ddnsTls == null) ddnsTls = loadDdnsTls(); // extra root certificates for Android 5
+        final SSLSocketFactory tls = ddnsTls;
+        new Thread("notify") {
+            @Override
+            public void run() {
+                try {
+                    Notifier.send(url, secret, title, body, tls);
+                } catch (IOException | RuntimeException e) {
+                    UptimeLog u = uptime;
+                    if (u != null) u.event("警告メールを送れませんでした（" + e.getClass().getSimpleName() + "）");
+                }
+            }
+        }.start();
+    }
+
+    /** One confirmation mail whenever the destination was changed, so a wrong setup shows at once. */
+    private void confirmNotifySetup() {
+        SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        String url = p.getString("notify_url", "");
+        String secret = p.getString("notify_secret", "");
+        String now = String.valueOf((url + "\n" + secret).hashCode());
+        if (!Notifier.validUrl(url) || secret.isEmpty() || now.equals(p.getString("notify_confirmed", ""))) return;
+        p.edit().putString("notify_confirmed", now).apply();
+        alert("setup-" + now, "通知の設定ができました", "このメールが届けば、警告は同じように届きます。");
+    }
+
     private SSLSocketFactory loadDdnsTls() {
         try {
             InputStream in = getAssets().open("cacerts.pem");

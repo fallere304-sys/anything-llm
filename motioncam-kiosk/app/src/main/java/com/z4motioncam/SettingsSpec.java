@@ -69,6 +69,8 @@ final class SettingsSpec {
             new Field("update_auto", Type.BOOL, "true", null, 0, 0, false),
             new Field("update_url", Type.TEXT, "", null, 0, 0, false),
             new Field("update_sha256", Type.TEXT, "", null, 0, 0, false),
+            new Field("notify_url", Type.TEXT, "", null, 0, 0, false),
+            new Field("notify_secret", Type.SECRET, "", null, 0, 0, false),
             list("app_mode", "camera", "camera", "both", "viewer"),
             new Field("viewer_cameras", Type.TEXT, AppSettings.DEFAULT_VIEWER_CAMERAS, null, 0, 0, false),
             new Field("viewer_tz_min", Type.INT, "540", null, -720, 840, false),
@@ -141,6 +143,9 @@ final class SettingsSpec {
                     if (f.key.equals("update_url") && !v.isEmpty()
                             && (!UpdateHttp.isHttpsUrl(v) || v.length() > 512 || v.matches(".*\\s.*"))) {
                         return "更新用URLは https:// で始まるアドレスにしてください（http:// は使えません）";
+                    }
+                    if (f.key.equals("notify_url") && !v.isEmpty() && !Notifier.validUrl(v)) {
+                        return "通知先は https://script.google.com/…/exec の形のURLにしてください";
                     }
                     if (f.key.equals("viewer_cameras")) {
                         ViewerCameras.Result vr = ViewerCameras.parse(v, parseIntOr(merged.get("port"), 8080));
