@@ -291,3 +291,19 @@ class DoctorAndPower(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditTrail(unittest.TestCase):  # 安全性: 監査記録
+    def test_audit_records_key_events_without_secrets(self):
+        e = Env([act("write_file", path="a.txt", content="N", overwrite=True)])
+        try:
+            e.file("a.txt").write_text("O")
+            jid, _ = e.store.submit("上書き password は別 token: abcdefgh")  # 直接store経由でも、保存時に伏せる。
+            e.agent.run_job(jid)
+            events = [r["event"] for r in e.store.db.execute("SELECT event FROM audit")]
+            for need in ("submit", "status", "approval_requested"):
+                self.assertIn(need, events)
+            dump = json.dumps([dict(r) for r in e.store.db.execute("SELECT * FROM audit")], ensure_ascii=False)
+            self.assertNotIn("abcdefgh", dump)
+        finally:
+            e.close()
