@@ -23,6 +23,8 @@ class Config:
     temperature: float = 0.2
     notify_ntfy_url: str = ""  # 空なら、ファイルへ書くだけ。持ち主の端末に届く通知先を入れる。
     owner_label: str = "持ち主"  # 通知の宛名。
+    mail_owner: str = ""  # 指示・承認を受け付ける、持ち主のメールアドレス。空ならメールは使わない。
+    mail_bot: str = ""  # ツール専用のGmailアドレス。パスワードは環境変数 LOCALAGENT_SECRET_GMAIL_APP_PASSWORD に置く。
 
     @property
     def db_path(self) -> Path:
@@ -35,6 +37,10 @@ class Config:
     @property
     def outbox_dir(self) -> Path:
         return self.workspace / "outbox"
+
+    @property
+    def skills_dir(self) -> Path:
+        return self.workspace / "skills"
 
     @property
     def files_dir(self) -> Path:

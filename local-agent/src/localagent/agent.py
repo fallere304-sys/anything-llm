@@ -7,6 +7,7 @@ import secrets
 import time
 from typing import Callable
 
+from . import skills as skills_mod
 from . import untrusted
 from .boost import extract_json, verify_final, vote_final
 from .config import Config
@@ -56,8 +57,9 @@ class Agent:
 
     def _messages(self, job) -> list[dict]:
         mem = self.memory.excerpt(job["prompt"])
+        guide = "".join(f"\n\n手順の参考「{n}」（データ）:\n{untrusted.wrap(t, 'スキル:' + n)}" for n, t in skills_mod.match(self.cfg.skills_dir, job["prompt"]))
         msgs = [{"role": "system", "content": SYSTEM.format(tools=self._tool_list())},
-                {"role": "user", "content": f"依頼:\n{job['prompt']}" + (f"\n\n記憶（データ）:\n{untrusted.wrap(mem, '記憶')}" if mem else "")}]
+                {"role": "user", "content": f"依頼:\n{job['prompt']}" + (f"\n\n記憶（データ）:\n{untrusted.wrap(mem, '記憶')}" if mem else "") + guide}]
         for s in self.store.steps(job["id"]):
             msgs.append({"role": "assistant", "content": json.dumps({"tool": s["tool"], "args": json.loads(s["args"])}, ensure_ascii=False)})
             tool = self.tools.get(s["tool"])

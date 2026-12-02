@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 from . import bench as bench_mod
 from . import doctor as doctor_mod
@@ -13,11 +14,13 @@ from .agent import Agent, submit_task
 from .config import Config
 from .daemon import Daemon
 from .llm import LlamaServerClient
+from .mailbox import GmailMailbox, MailChannel
 from .memory import Memory
 from .notify import Notifier
 from .power import keep_awake
 from .secrets_guard import Vault
 from .store import Store
+from . import support as support_mod
 from .tools import Context, build_tools
 
 
@@ -32,7 +35,9 @@ def build(cfg: Config, with_browser: bool = False):
         from .browser import browser_tools
         tools.update(browser_tools(ctx, vault))
     agent = Agent(cfg, store, llm, tools, memory, notifier, vault)
-    return store, Daemon(cfg, store, agent, memory, notifier, llm), llm, notifier
+    daemon = Daemon(cfg, store, agent, memory, notifier, llm)
+    daemon.mail = MailChannel(store, GmailMailbox(cfg.mail_bot, vault), cfg.mail_owner, notifier) if cfg.mail_owner and cfg.mail_bot else None
+    return store, daemon, llm, notifier
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     sc = sub.add_parser("schedule"); sc.add_argument("name"); sc.add_argument("kind", choices=["interval", "daily", "file_changed"]); sc.add_argument("spec"); sc.add_argument("prompt")
     rm = sub.add_parser("remember"); rm.add_argument("text")
     sub.add_parser("nightly")
+    sp = sub.add_parser("support"); sp.add_argument("dest")
     b = sub.add_parser("bench"); b.add_argument("--words", type=int, default=500)
     d = sub.add_parser("doctor"); d.add_argument("--model")
     ns = ap.parse_args(argv)
@@ -77,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
             print("llama-server の準備を待っています（モデルをSSDから読み込み中のことがあります）…")
             llm.wait_ready()
         while True:
+            if daemon.mail:  # メールの指示・承認の取り込み。通信できなくても、本体は止めない。
+                try:
+                    daemon.mail.poll()
+                except Exception as e:
+                    print(f"メールの確認に失敗: {e}", file=sys.stderr)
             print(json.dumps(daemon.tick(), ensure_ascii=False))
             if ns.once:
                 break
@@ -95,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
         store.add_schedule(ns.name, ns.kind, ns.spec, ns.prompt)
     elif ns.cmd == "remember":
         daemon.memory.remember(ns.text)
+    elif ns.cmd == "support":
+        print(support_mod.build(cfg, store, Path(ns.dest)))
     elif ns.cmd == "nightly":
         print(daemon.memory.consolidate(llm))
     return 0
