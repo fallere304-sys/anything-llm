@@ -529,7 +529,7 @@ public class HttpServerTest {
 
     private void feedVideo() {
         byte[] picture = new byte[300];
-        for (int i = 0; i <= 40; i++) hub.hls.add(picture, i % 20 == 0, i * 100_000L);
+        for (int i = 0; i <= 60; i++) hub.hls.add(picture, i % 20 == 0, i * 100_000L);
     }
 
     @Test

@@ -51,16 +51,54 @@ public class LiveHlsTest {
     }
 
     @Test
-    public void onlyTheLastSixAreKeptAndAResetLeavesNothingOld() throws Exception {
+    public void oldSegmentsLeaveThePlaylistBeforeTheyLeaveMemory() throws Exception {
         LiveHls hls = hls(0);
-        feed(hls, 0, 201);
+        feed(hls, 0, 301); // segments 0..14
+        String list = hls.playlist("a", 0);
+        assertTrue(list, list.contains("#EXT-X-MEDIA-SEQUENCE:8\n"));
+        assertFalse(list, list.contains("seg7.ts"));
         assertNull(hls.segment(3));
-        assertNotNull(hls.segment(4));
+        assertNotNull(hls.segment(4)); // still there for a slow player
         hls.reset();
         assertNull(hls.playlist("a", 0));
-        assertNull(hls.segment(4));
-        feed(hls, 300, 341);
+        assertNull(hls.segment(14));
+        feed(hls, 400, 441);
         assertTrue(hls.playlist("a", 0).contains("#EXT-X-DISCONTINUITY\n"));
+    }
+
+    @Test
+    public void theDiscontinuityCountRisesWhenTheMarkLeavesThePlaylist() throws Exception {
+        LiveHls hls = hls(0);
+        feed(hls, 0, 41); // segments 0, 1
+        feed(hls, 100, 221); // after a pause: segments 2..7, the mark is on 2
+        String list = hls.playlist("a", 0);
+        assertTrue(list, list.contains("#EXT-X-DISCONTINUITY-SEQUENCE:0\n"));
+        assertTrue(list, list.contains("#EXT-X-DISCONTINUITY\n#EXTINF:2.000,\nseg2.ts"));
+        feed(hls, 221, 261); // segments 8, 9: the list starts after 2
+        list = hls.playlist("a", 0);
+        assertTrue(list, list.contains("#EXT-X-DISCONTINUITY-SEQUENCE:1\n"));
+        assertFalse(list, list.contains("#EXT-X-DISCONTINUITY\n"));
+    }
+
+    @Test
+    public void keyPicturesAlwaysCarryTheParameterSetsAndOneDelimiter() {
+        byte[] config = {0, 0, 0, 1, 0x67, 1, 0, 0, 0, 1, 0x68, 2};
+        byte[] idr = {0, 0, 0, 1, 0x65, 3};
+        byte[] whole = TsMuxer.keyUnit(config, idr);
+        assertEquals(config.length + idr.length, whole.length);
+        assertTrue(whole == TsMuxer.keyUnit(config, whole)); // the encoder repeated them itself
+        assertNull(TsMuxer.keyUnit(new byte[0], idr));
+        byte[] delimited = {0, 0, 0, 1, 0x09, 0x10, 0, 0, 0, 1, 0x65, 3};
+        for (byte[] au : new byte[][] {idr, delimited}) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            new TsMuxer().frame(out, au, true, 0);
+            byte[] ts = out.toByteArray();
+            int delimiters = 0;
+            for (int i = 0; i + 3 < ts.length; i++) {
+                if (ts[i] == 0 && ts[i + 1] == 0 && ts[i + 2] == 1 && ts[i + 3] == 0x09) delimiters++;
+            }
+            assertEquals(1, delimiters);
+        }
     }
 
     @Test
@@ -139,8 +177,14 @@ public class LiveHlsTest {
         assertFalse(tickets.admits(id, "secret", "1.2.3.5"));
         assertTrue(tickets.valid(id, "secret"));
         assertFalse(tickets.valid("0" + id.substring(1) + "x", "secret"));
-        now += LiveTickets.LIFETIME_MS;
-        assertFalse(tickets.valid(id, "secret"));
+        for (long t = 0; t < LiveTickets.LIFETIME_MS; t += LiveTickets.IDLE_MS / 2) {
+            assertTrue(tickets.valid(id, "secret")); // in use: it lasts
+            now += LiveTickets.IDLE_MS / 2;
+        }
+        assertFalse(tickets.valid(id, "secret")); // but not for ever
+        String unused = tickets.issue("1.2.3.4", "secret");
+        now += LiveTickets.IDLE_MS;
+        assertFalse(tickets.valid(unused, "secret"));
 
         String second = tickets.issue("1.2.3.4", "secret");
         assertFalse(tickets.valid(second, "changed"));

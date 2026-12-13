@@ -14,7 +14,14 @@ import java.util.List;
 final class LiveHls {
     static final long SEGMENT_US = 2_000_000L;
     static final int TARGET_SECONDS = 3;
-    private static final int KEEP = 6;
+    /** A key picture at least this long after the start of a segment begins the next one. */
+    private static final long MIN_CUT_US = 1_500_000L;
+    /** Segments named in the playlist: more than three target durations even when they are short. */
+    private static final int LISTED = 7;
+    /** Segments that left the playlist stay fetchable for a while: a slow player still asks for them. */
+    private static final int STORED = LISTED + 4;
+    /** iPhones stall at the live edge when they start with less than this. */
+    static final int START_SEGMENTS = 3;
     /** Encoding stops this long after the last segment was fetched. */
     static final long WANTED_MS = 15_000L;
     /** A new player has this long from its first playlist request to fetch its first segment. */
@@ -96,7 +103,7 @@ final class LiveHls {
 
     synchronized void add(byte[] au, boolean key, long ptsUs) {
         if (open && (ptsUs - lastUs > GAP_US || ptsUs <= lastUs)) drop();
-        if (open && key && ptsUs - startUs >= SEGMENT_US - 100_000L) finish(ptsUs);
+        if (open && key && ptsUs - startUs >= MIN_CUT_US) finish(ptsUs);
         if (!open) {
             if (!key) return; // a segment must be playable on its own
             open = true;
@@ -112,9 +119,11 @@ final class LiveHls {
         segments.add(new Segment(nextSeq++, (endUs - startUs) / 1000, current.toByteArray(), breakPending));
         breakPending = false;
         open = false;
-        while (segments.size() > KEEP) {
-            if (segments.remove(0).discontinuity) discontinuitySeq++;
+        // The count goes up when a marked segment leaves the playlist, not when it leaves memory.
+        if (segments.size() > LISTED && segments.get(segments.size() - LISTED - 1).discontinuity) {
+            discontinuitySeq++;
         }
+        while (segments.size() > STORED) segments.remove(0);
         notifyAll();
     }
 
@@ -123,10 +132,14 @@ final class LiveHls {
         breakPending = true;
     }
 
+    private int firstListed() {
+        return Math.max(0, segments.size() - LISTED);
+    }
+
     /** Encoding stopped: nothing old must be kept, or shown as live afterwards. */
     synchronized void reset() {
-        for (Segment s : segments) {
-            if (s.discontinuity) discontinuitySeq++;
+        for (int i = firstListed(); i < segments.size(); i++) {
+            if (segments.get(i).discontinuity) discontinuitySeq++;
         }
         segments.clear();
         drop();
@@ -138,7 +151,7 @@ final class LiveHls {
     }
 
     /**
-     * The playlist. Waits for the first two segments while the camera can deliver them.
+     * The playlist. Waits for the first {@link #START_SEGMENTS} segments while the camera can deliver them.
      *
      * @param player differs for every newly started player (not for its reloads)
      * @return null when there is no picture
@@ -154,11 +167,11 @@ final class LiveHls {
         }
         listAskedMs = now;
         if (!available) return null;
-        if (segments.size() < 2 && waiters < MAX_WAITERS) {
+        if (segments.size() < START_SEGMENTS && waiters < MAX_WAITERS) {
             waiters++;
             try {
                 long deadline = now + waitMs;
-                for (long left = waitMs; segments.size() < 2 && available && !closed && isWanted() && left > 0;
+                for (long left = waitMs; segments.size() < START_SEGMENTS && available && !closed && isWanted() && left > 0;
                         left = deadline - clock.nowMs()) {
                     wait(Math.min(left, 1000L));
                 }
@@ -168,9 +181,9 @@ final class LiveHls {
         }
         if (segments.isEmpty()) return null;
         StringBuilder sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:");
-        sb.append(TARGET_SECONDS).append("\n#EXT-X-MEDIA-SEQUENCE:").append(segments.get(0).seq)
+        sb.append(TARGET_SECONDS).append("\n#EXT-X-MEDIA-SEQUENCE:").append(segments.get(firstListed()).seq)
                 .append("\n#EXT-X-DISCONTINUITY-SEQUENCE:").append(discontinuitySeq).append('\n');
-        for (Segment s : segments) {
+        for (Segment s : segments.subList(firstListed(), segments.size())) {
             if (s.discontinuity) sb.append("#EXT-X-DISCONTINUITY\n");
             long ms = Math.min(TARGET_SECONDS * 1000L, s.ms);
             sb.append("#EXTINF:").append(ms / 1000).append('.').append(ms % 1000 / 100).append(ms % 100 / 10)

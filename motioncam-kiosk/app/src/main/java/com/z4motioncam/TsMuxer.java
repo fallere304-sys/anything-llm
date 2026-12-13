@@ -58,6 +58,39 @@ final class TsMuxer {
         return crc;
     }
 
+    /** The type of the next NAL unit from {@code from[0]} on (which is moved past it); -1 = none. */
+    private static int nextNal(byte[] au, int[] from) {
+        for (int i = from[0]; i + 3 < au.length; i++) {
+            if (au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1) {
+                from[0] = i + 3;
+                return au[i + 3] & 0x1F;
+            }
+        }
+        return -1;
+    }
+
+    /** Does this Annex B data hold a NAL unit of this type (5 = key picture, 7 = SPS, 9 = delimiter)? */
+    static boolean hasNal(byte[] au, int type) {
+        int[] at = {0};
+        for (int t = nextNal(au, at); t >= 0; t = nextNal(au, at)) {
+            if (t == type) return true;
+        }
+        return false;
+    }
+
+    /**
+     * A key picture that can be decoded on its own: encoders differ in whether they repeat SPS and
+     * PPS in front of it. Null when neither the picture nor {@code config} has them.
+     */
+    static byte[] keyUnit(byte[] config, byte[] data) {
+        if (hasNal(data, 7)) return data;
+        if (!hasNal(config, 7)) return null;
+        byte[] whole = new byte[config.length + data.length];
+        System.arraycopy(config, 0, whole, 0, config.length);
+        System.arraycopy(data, 0, whole, config.length, data.length);
+        return whole;
+    }
+
     /** One picture. {@code au} starts with a start code; key pictures carry SPS and PPS themselves. */
     void frame(ByteArrayOutputStream out, byte[] au, boolean key, long ptsUs) {
         long clock = ptsUs * 9 / 100;
@@ -68,7 +101,9 @@ final class TsMuxer {
         head[12] = (byte) (pts >> 7);
         head[13] = (byte) (((pts << 1) & 0xFE) | 1);
 
-        int total = head.length + au.length;
+        // Some encoders write the delimiter themselves; two would read as an empty picture.
+        int headLength = nextNal(au, new int[] {0}) == 9 ? 14 : head.length;
+        int total = headLength + au.length;
         int off = 0;
         boolean first = true;
         byte[] p = packet;
@@ -101,9 +136,9 @@ final class TsMuxer {
             }
             int n = PACKET - 4 - adaptation;
             int at = 4 + adaptation;
-            int fromHead = Math.max(0, Math.min(n, head.length - off));
+            int fromHead = Math.max(0, Math.min(n, headLength - off));
             if (fromHead > 0) System.arraycopy(head, off, p, at, fromHead);
-            if (n > fromHead) System.arraycopy(au, off + fromHead - head.length, p, at + fromHead, n - fromHead);
+            if (n > fromHead) System.arraycopy(au, off + fromHead - headLength, p, at + fromHead, n - fromHead);
             off += n;
             first = false;
             out.write(p, 0, PACKET);

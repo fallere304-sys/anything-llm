@@ -118,7 +118,7 @@
 <div id="lastStop"></div>
 <main>
   <div id="offCancelled" class="meta hidden" role="status"></div>
-  <div class="view">
+  <div class="view" id="view">
     <img id="live" alt="ライブ映像">
     <div id="offMsg" class="msg hidden">
       <div>監視オフ中です（カメラ・動体検知・録画は停止しています）。再起動すると（毎朝5時の自動再起動を含む）自動でオンに戻ります</div>
@@ -137,7 +137,7 @@
     <button type="button" class="secondary hidden" id="pipStart">小窓にする</button></p>
   <div id="videoBox" class="hidden">
     <video id="liveVideo" controls playsinline muted></video>
-    <div class="meta">ピクチャインピクチャ用の映像です。表示まで数秒かかり、実際より5〜10秒ほど遅れます。電池と発熱を抑えるため、30分で自動停止します。</div>
+    <div class="meta">ピクチャインピクチャ用の映像です。表示まで数秒かかり、実際より5〜10秒ほど遅れます。電池が30%未満や高温のときは使えません。</div>
   </div>
   <div id="videoMsg" class="meta" role="status"></div>
 
@@ -305,7 +305,18 @@
   var videoUrl = null, videoUntil = 0, videoFails = 0, videoPaused = false, videoPress = 0;
   var VIDEO_IDLE_MS = 30 * 1000, VIDEO_MAX_FAILS = 6;
   show(videoButton, !!(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')));
+  var videoTime = -1, videoStill = 0, videoMoved = false, policyShown = false;
+  function inPip() {
+    return video.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === video;
+  }
+  // The camera picture makes way for the video, except when it carries a "monitoring stopped" notice.
+  function updateView() { show($('view'), !videoOn || policyShown); }
   function playVideo() {
+    clearTimeout(videoRetry);
+    videoRetry = null;
+    videoTime = -1;
+    videoStill = 0;
+    videoMoved = false;
     videoPaused = false;
     video.src = videoUrl + '?t=' + new Date().getTime();
     var p = video.play();
@@ -313,9 +324,11 @@
   }
   function dropVideo() {
     clearTimeout(videoRetry);
+    videoRetry = null;
     clearTimeout(videoIdle);
     videoUrl = null;
     show(pipButton, false);
+    if (inPip() && video.webkitSetPresentationMode) video.webkitSetPresentationMode('inline');
     video.pause();
     video.removeAttribute('src');
     video.load(); // without this the player goes on asking the phone
@@ -327,6 +340,7 @@
     show($('videoBox'), on);
     show(toggle, !on);
     videoMsg.textContent = '';
+    updateView();
     videoButton.textContent = on ? '通常のライブに戻す' : '小窓用の映像にする';
     if (!on) {
       dropVideo();
@@ -335,6 +349,11 @@
     }
     stopLive();
     show(paused, false);
+    startVideo();
+  }
+  // A new address from the phone, then play. Also after the phone's app restarted.
+  function startVideo() {
+    videoMsg.textContent = '映像を準備しています（10秒ほどかかります）';
     var press = videoPress;
     request('POST', '/api/live', '', { 'X-MotionCam-Action': 'live' }, function (err, text) {
       if (press !== videoPress) return;
@@ -352,6 +371,7 @@
     videoOn = false;
     videoPress++;
     dropVideo();
+    updateView();
     show($('videoBox'), false);
     show(toggle, true);
     videoButton.textContent = '小窓用の映像にする';
@@ -363,7 +383,9 @@
     videoFails = 0;
     videoPaused = false;
     clearTimeout(videoIdle);
-    show(pipButton, !!(video.requestPictureInPicture || video.webkitSetPresentationMode));
+    videoMsg.textContent = '';
+    show(pipButton, video.webkitSupportsPresentationMode ? video.webkitSupportsPresentationMode('picture-in-picture')
+      : !!video.requestPictureInPicture);
   });
   video.addEventListener('play', function () { videoPaused = false; clearTimeout(videoIdle); });
   // Paused (also: the small window was closed): after a while let go, or the player keeps asking.
@@ -375,15 +397,28 @@
   });
   // The camera restarting (or not ready yet) ends the video: ask again, but not for ever.
   function retryVideo() {
-    if (!videoUrl) return;
-    clearTimeout(videoRetry);
-    if (new Date().getTime() >= videoUntil) return endVideo('30分たったので、小窓用の映像を止めました。');
+    if (!videoUrl || videoRetry) return;
+    if (new Date().getTime() >= videoUntil) return endVideo('長い時間がたったので、小窓用の映像を止めました。');
     if (videoPaused) return endVideo('一時停止中に映像が切れたので、止めました。');
-    if (++videoFails > VIDEO_MAX_FAILS) return endVideo('小窓用の映像を受け取れないため、止めました。');
+    if (++videoFails > VIDEO_MAX_FAILS) return endVideo('小窓用の映像を受け取れないため、止めました。'
+      + (location.protocol === 'https:' ? '自己署名の証明書を使っている場合、iPhone ではこの映像を再生できないことがあります。' : ''));
     videoRetry = setTimeout(function () { if (videoUrl) playVideo(); }, 3000 * videoFails);
   }
   video.addEventListener('error', retryVideo);
   video.addEventListener('ended', retryVideo);
+  // An iPhone often just freezes on a broken live stream, without any event: watch the clock.
+  setInterval(function () {
+    if (!videoUrl || videoRetry) return;
+    if (video.paused && !video.error && !video.ended) { videoStill = 0; return; } // paused by the person
+    if (video.currentTime !== videoTime) {
+      if (videoTime >= 0 && video.currentTime > 0) { videoMoved = true; videoFails = 0; }
+      videoTime = video.currentTime;
+      videoStill = 0;
+    } else if (++videoStill >= (videoMoved ? 4 : 8)) { // 12 s frozen, 24 s without ever starting
+      videoStill = 0;
+      retryVideo();
+    }
+  }, 3000);
   pipButton.onclick = function () {
     if (video.webkitSetPresentationMode) video.webkitSetPresentationMode('picture-in-picture');
     else video.requestPictureInPicture();
@@ -391,7 +426,11 @@
   $('resume').onclick = startLive;
   // Stop streaming when the tab is hidden: the phone only encodes JPEGs while someone watches.
   document.addEventListener('visibilitychange', function () {
-    if (videoOn) return; // the video looks after itself (picture-in-picture goes on while hidden)
+    if (videoOn) { // picture-in-picture goes on while hidden
+      // Coming back to a video the phone paused: start again at the present moment.
+      if (!document.hidden && videoUrl && video.paused && !inPip()) playVideo();
+      return;
+    }
     if (document.hidden) stopLive(); else startLive();
   });
 
@@ -963,6 +1002,8 @@
     // The user's own off switch has its own banner; everything else (heat, battery, sleep time, update) is shown here.
     var other = p && !p.active && !(p.reasons.length === 1 && p.reasons[0] === 'user_off');
     show(policyMsg, !!other);
+    policyShown = !!other;
+    updateView();
     if (other) policyText.textContent = '監視は止まっています: ' + p.text;
   }
 
@@ -1112,6 +1153,7 @@
       // its last picture, so connect again.
       if (since && s.since !== since) {
         if (liveOn) startLive();
+        if (videoOn) { dropVideo(); startVideo(); }
         loadList();
         loadUptime();
       }

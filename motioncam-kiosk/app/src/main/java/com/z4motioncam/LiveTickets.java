@@ -7,13 +7,14 @@ import java.util.Map;
 /**
  * Short-lived addresses for the video live picture, one per press of the button on the page.
  *
- * <p>They do two things. A player that was forgotten (picture-in-picture left open) stops when its
- * ticket runs out. And the iPhone's media loader, which does not reliably repeat the page's password,
+ * <p>An address dies when it has not been used for a while, and in any case after half a day, so a
+ * forgotten picture-in-picture does not run for ever. It is needed because the iPhone's media loader, which does not reliably repeat the page's password,
  * can still fetch the video: an unknown 128-bit ticket, only for the video, only from the address that
  * asked for it with the password, and only until it runs out. Pure Java; thread-safe.
  */
 final class LiveTickets {
-    static final long LIFETIME_MS = 30 * 60_000L;
+    static final long LIFETIME_MS = 12 * 3600_000L;
+    static final long IDLE_MS = 10 * 60_000L;
     static final int MAX = 8;
     /** Not the wall clock, which may be set back or forward while a ticket is out. */
     static final AuthLimiter.Clock MONOTONIC = new AuthLimiter.Clock() {
@@ -27,11 +28,13 @@ final class LiveTickets {
         final String client;
         final String password;
         final long expiresMs;
+        long usedMs;
 
-        Ticket(String client, String password, long expiresMs) {
+        Ticket(String client, String password, long nowMs) {
             this.client = client;
             this.password = password;
-            this.expiresMs = expiresMs;
+            this.usedMs = nowMs;
+            this.expiresMs = nowMs + LIFETIME_MS;
         }
     }
 
@@ -53,7 +56,7 @@ final class LiveTickets {
         random.nextBytes(b);
         String id = PasswordHash.hex(b);
         while (tickets.size() >= MAX) tickets.remove(tickets.keySet().iterator().next()); // the oldest
-        tickets.put(id, new Ticket(client, password, clock.nowMs() + LIFETIME_MS));
+        tickets.put(id, new Ticket(client, password, clock.nowMs()));
         return id;
     }
 
@@ -61,15 +64,18 @@ final class LiveTickets {
     synchronized boolean valid(String id, String password) {
         Ticket t = tickets.get(id);
         if (t == null) return false;
-        if (clock.nowMs() >= t.expiresMs || (password == null ? t.password != null : !password.equals(t.password))) {
+        long now = clock.nowMs();
+        if (now >= t.expiresMs || now - t.usedMs >= IDLE_MS || (password == null ? t.password != null : !password.equals(t.password))) {
             tickets.remove(id);
             return false;
         }
+        t.usedMs = now;
         return true;
     }
 
     /** As {@link #valid}, and asked from where it was made: enough to watch without the password. */
     synchronized boolean admits(String id, String password, String client) {
-        return valid(id, password) && tickets.get(id).client.equals(client);
+        Ticket t = tickets.get(id);
+        return t != null && t.client.equals(client) && valid(id, password);
     }
 }
