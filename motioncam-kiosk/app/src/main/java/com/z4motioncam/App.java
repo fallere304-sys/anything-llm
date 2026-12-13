@@ -6,12 +6,22 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.SystemClock;
+import android.preference.PreferenceManager;
 
 /** Application: if the app crashes, schedules a restart of the monitoring service. */
 public class App extends Application {
     private static final String PREFS = "crash";
     private static final String K_LAST = "last_crash_wall";
+    /** Time since the phone was started at the last daily restart. */
+    static final String PREF_DAILY_AT = "daily_restart_elapsed";
+
+    /** True for a short while after the daily restart: nothing may light up the screen by itself. */
+    static boolean afterDailyRestart(Context c) {
+        return DailyRestart.justRestarted(SystemClock.elapsedRealtime(),
+                PreferenceManager.getDefaultSharedPreferences(c).getLong(PREF_DAILY_AT, 0));
+    }
 
     @Override
     public void onCreate() {
@@ -41,21 +51,30 @@ public class App extends Application {
         long now = System.currentTimeMillis();
         long delay = restartDelayMs(p.getLong(K_LAST, 0), now);
         p.edit().putLong(K_LAST, now).commit();
-        startAgain(c, delay);
+        startAgain(c, delay, true);
     }
 
-    /** Has the system start the service (and, without the kiosk, the status screen) again shortly. */
-    static void startAgain(Context c, long delay) {
+    /**
+     * Has the system start the service again shortly, and, with {@code openScreen} and without the kiosk,
+     * the status screen (which would turn a sleeping screen on).
+     */
+    static void startAgain(Context c, long delay, boolean openScreen) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long at = SystemClock.elapsedRealtime() + delay;
-        am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, PendingIntent.getService(c, 7,
+        wakeAt(am, at, PendingIntent.getService(c, 7,
                 new Intent(c, CameraService.class), PendingIntent.FLAG_UPDATE_CURRENT));
-        if (!Kiosk.enabled(c)) {
+        if (openScreen && !Kiosk.enabled(c)) {
             // The status screen comes back too (the kiosk's own home screen is restarted by Android).
-            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, at + 1_000L, PendingIntent.getActivity(c, 8,
+            wakeAt(am, at + 1_000L, PendingIntent.getActivity(c, 8,
                     new Intent(c, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             .putExtra(MainActivity.EXTRA_START_DARK, true), PendingIntent.FLAG_UPDATE_CURRENT));
         }
+    }
+
+    /** Not the plain set(): that one may be put off (batched, or until Android 6 leaves its idle sleep). */
+    private static void wakeAt(AlarmManager am, long at, PendingIntent what) {
+        if (Build.VERSION.SDK_INT >= 23) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, what);
+        else am.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, what);
     }
 }

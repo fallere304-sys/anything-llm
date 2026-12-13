@@ -620,7 +620,8 @@
     getJson('/api/uptime', function (err, u) {
       var now = $('upNow');
       if (err) { now.textContent = '稼働記録を読み込めません'; return; }
-      now.textContent = '現在: ' + fmtDur(u.current.minutes) + ' 稼働中（' + fmtTime(u.current.start) + ' から）';
+      now.textContent = '現在: ' + fmtDur(u.current.minutes) + ' 稼働中（' + fmtTime(u.current.start) + ' から）'
+        + (u.lastDaily ? '／前回の毎日の自動再起動: ' + fmtTime(u.lastDaily) : '');
       var box = $('sessions');
       box.textContent = '';
       if (!u.sessions.length) box.appendChild(el('div', '過去の記録はまだありません', 'meta'));
@@ -955,7 +956,7 @@
     e.className = 'meta' + (t.synced ? '' : ' err');
   }
 
-  var lastState = '';
+  var lastState = '', since = 0;
   function loadStatus() {
     getJson('/api/status', function (err, s) {
       if (err) { stateEl.textContent = '接続できません'; stateEl.className = ''; return; }
@@ -982,6 +983,14 @@
       // Refresh the list when a recording has just finished (not while a delete is running).
       if (lastState === 'recording' && s.state !== 'recording' && !busy) loadList();
       lastState = s.state;
+      // The app started again (daily restart or otherwise): the old stream is dead but keeps showing
+      // its last picture, so connect again.
+      if (since && s.since !== since) {
+        if (liveOn) startLive();
+        loadList();
+        loadUptime();
+      }
+      since = s.since;
     });
   }
 

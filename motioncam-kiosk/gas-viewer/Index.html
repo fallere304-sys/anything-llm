@@ -218,6 +218,7 @@
       var txt = (STATE[s.state] || s.state) + '  電池 ' + (s.battery >= 0 ? s.battery + '%・' : '') + s.tempC.toFixed(1) + '℃'
         + (s.power ? '（' + s.power + '）' : '') + '  空き ' + (s.freeBytes / 1e9).toFixed(1) + ' GB';
       if (s.lastMotion) txt += '  最終検知 ' + fmtClock(s.lastMotion);
+      if (s.dailyRestart) txt += '  毎日の自動再起動 ' + fmtClock(s.dailyRestart);
       if (s.time && !s.time.synced) txt += '  ⚠ 時刻未確認（録画の時刻がずれている可能性）';
       st.textContent = txt;
       st.className = s.state === 'recording' ? 'rec' : (s.state === 'paused' ? 'off' : '');

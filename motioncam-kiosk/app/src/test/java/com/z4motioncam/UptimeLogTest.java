@@ -68,6 +68,30 @@ public class UptimeLogTest {
     }
 
     @Test
+    public void theLastDailyRestartIsKnownAndIsNotAFault() {
+        File dir = tmp.getRoot();
+        FakeClock c = new FakeClock();
+        UptimeLog log = new UptimeLog(dir, c);
+        log.begin(snap(80, 35f, "充電中"));
+        assertEquals(0, log.lastDailyRestartMs());
+        run(log, c, 20, snap(80, 35f, "充電中"));
+        long restart = c.wall;
+        log.end(UptimeLog.END_DAILY, snap(80, 35f, "充電中"));
+        c.advanceMinutes(1);
+        UptimeLog next = new UptimeLog(dir, c);
+        next.begin(snap(80, 35f, "充電中"));
+        assertEquals(restart, next.lastDailyRestartMs());
+        assertFalse(next.json().contains(UptimeLog.END_APP_KILLED));
+        // Still known after later stops of other kinds.
+        run(next, c, 5, snap(80, 35f, "充電中"));
+        next.end(UptimeLog.END_STOP, snap(80, 35f, "充電中"));
+        UptimeLog later = new UptimeLog(dir, c);
+        later.begin(snap(80, 35f, "充電中"));
+        assertEquals(restart, later.lastDailyRestartMs());
+        assertTrue(later.json().contains("\"lastDaily\":" + restart));
+    }
+
+    @Test
     public void appKilledWhilePhoneKeepsRunning() {
         File dir = tmp.getRoot();
         FakeClock c = new FakeClock();

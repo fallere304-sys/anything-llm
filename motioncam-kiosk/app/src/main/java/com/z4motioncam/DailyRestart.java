@@ -16,8 +16,21 @@ final class DailyRestart {
     static final long MIN_RUNNING_MS = 10 * 60_000L;
     /** A download or a released kiosk holds the restart back at most this long after 05:00. */
     static final long MAX_POSTPONE_MS = 60 * 60_000L;
+    /** For this long after the restart, screens that come up by themselves stay dark. */
+    static final long QUIET_AFTER_MS = 2 * 60_000L;
 
     private DailyRestart() {
+    }
+
+    /**
+     * Whether this start is the one right after the daily restart. Both values are time since the phone
+     * was started: it needs no clock, so it works before the server time is restored.
+     *
+     * @param restartedAtMs when the daily restart happened, 0 when never
+     */
+    static boolean justRestarted(long elapsedMs, long restartedAtMs) {
+        long since = elapsedMs - restartedAtMs;
+        return restartedAtMs > 0 && since >= 0 && since < QUIET_AFTER_MS;
     }
 
     /** The latest 05:00 Japan time that is not after {@code nowMs}. */

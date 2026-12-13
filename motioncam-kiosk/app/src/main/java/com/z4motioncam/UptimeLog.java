@@ -28,8 +28,7 @@ final class UptimeLog {
     static final String END_SHUTDOWN = "端末のシャットダウン・再起動（電源メニュー、電池切れ、過熱など）";
     static final String END_POWER_LOSS = "突然の電源断（シャットダウン通知なし）";
     static final String END_APP_KILLED = "アプリだけが強制終了（端末は動作継続）";
-
-    static final String END_DAILY = "毎日05:00の自動再起動";
+    static final String END_DAILY = "毎日05:00の自動再起動（正常な動作です）";
 
     static final long BEAT_MS = 60_000L;
     private static final int SAMPLE_EVERY_BEATS = 5;
@@ -94,6 +93,7 @@ final class UptimeLog {
     private long startBoot;
     private int beats;
     private boolean open;
+    private long lastDailyWall;
 
     UptimeLog(File dir, Clock clock) {
         //noinspection ResultOfMethodCallIgnored
@@ -129,6 +129,16 @@ final class UptimeLog {
         trim(samples, MAX_SAMPLES);
         trim(sessions, MAX_SESSIONS);
         trim(events, MAX_EVENTS);
+        lastDailyWall = 0;
+        for (String line : readLines(sessions)) {
+            String[] f = line.split("\t", -1);
+            if (f.length >= 4 && END_DAILY.equals(f[3])) lastDailyWall = parseLong(f[1]);
+        }
+    }
+
+    /** When the last daily restart happened (server time), 0 when the records have none. */
+    synchronized long lastDailyRestartMs() {
+        return lastDailyWall;
     }
 
     /** Notes something that happened (e.g. "画面が消えました"); shown on the page, newest first. */
@@ -165,7 +175,8 @@ final class UptimeLog {
 
     synchronized String json() {
         StringBuilder sb = new StringBuilder("{\"current\":{\"start\":").append(startWall)
-                .append(",\"minutes\":").append(minutes()).append("},\"sessions\":[");
+                .append(",\"minutes\":").append(minutes()).append("},\"lastDaily\":").append(lastDailyWall)
+                .append(",\"sessions\":[");
         List<String> ses = readLines(sessions);
         boolean first = true;
         for (int i = ses.size() - 1; i >= 0; i--) { // newest first

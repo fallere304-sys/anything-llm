@@ -516,6 +516,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
 
         uptime.begin(snapshot());
+        if (App.afterDailyRestart(this)) {
+            uptime.event("毎日05:00の自動再起動から戻りました（起動まで約"
+                    + (SystemClock.elapsedRealtime() - prefs.getLong(App.PREF_DAILY_AT, 0)) / 1000 + "秒）");
+            // The restart is not news: a low battery already mailed about is not mailed again for it.
+            alerts.restoreLowReported(prefs.getBoolean(PREF_DAILY_LOW_MAILED, false));
+        }
         registerReceiver(shutdownReceiver, new IntentFilter(Intent.ACTION_SHUTDOWN));
         registerReceiver(installReceiver, new IntentFilter(SilentInstall.ACTION));
         main.post(timeSync);
@@ -534,6 +540,7 @@ public class CameraService extends Service implements HttpServer.Backend {
 
     private final long createdAtMs = SystemClock.elapsedRealtime();
     private static final String PREF_RESTART_DAY = "daily_restart_day";
+    private static final String PREF_DAILY_LOW_MAILED = "daily_low_mailed";
     /** The app is restarted after this long whatever became of the camera stop or the phone reboot. */
     private static final long RESTART_DEADLINE_MS = 90_000L;
     /** Set once the daily restart began: from then on nothing starts the camera again. */
@@ -571,7 +578,9 @@ public class CameraService extends Service implements HttpServer.Backend {
             }
         }.start();
         // Written first, so that a crash on the way does not bring the same restart again.
-        PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_RESTART_DAY, day).commit();
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_RESTART_DAY, day)
+                .putLong(App.PREF_DAILY_AT, SystemClock.elapsedRealtime())
+                .putBoolean(PREF_DAILY_LOW_MAILED, alerts.lowReported()).commit();
         uptime.event("毎日05:00の自動再起動を行います");
         uptime.end(UptimeLog.END_DAILY, snapshot());
         main.removeCallbacks(heartbeat);
@@ -600,7 +609,8 @@ public class CameraService extends Service implements HttpServer.Backend {
     private void restartProcess() {
         if (!restartDone.compareAndSet(false, true)) return;
         try {
-            App.startAgain(getApplicationContext(), 3_000L);
+            // A screen that is off stays off: only a lit one gets the status screen opened again.
+            App.startAgain(getApplicationContext(), 3_000L, power.isInteractive());
         } finally {
             android.os.Process.killProcess(android.os.Process.myPid());
         }
@@ -1055,6 +1065,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         long m = uptime.minutes();
         sb.append(String.format(Locale.US, "稼働 %d時間%02d分（%s から）", m / 60, m % 60,
                 ServerClock.format("M/d HH:mm", uptime.startWallMs())));
+        long daily = uptime.lastDailyRestartMs();
+        if (daily > 0) sb.append("\n前回の毎日の自動再起動: ").append(ServerClock.format("M/d HH:mm", daily));
         sb.append('\n').append(ServerClock.APP.statusLine()).append('\n');
         sb.append(String.format(Locale.US, "空き %.1f GB / 録画 %d 件", store.usableBytes() / 1e9, store.list().size()));
         if (p != null && p.storageFull()) sb.append("\n空き容量不足");
@@ -1126,6 +1138,8 @@ public class CameraService extends Service implements HttpServer.Backend {
                 .append(",\"paused\":").append(policy.quietPaused()).append("}}");
         sb.append(",\"update\":").append(updates == null ? "null" : updates.json());
         sb.append(",\"time\":").append(ServerClock.APP.statusJson());
+        // "since" changes with every start of the app: an open page then reconnects its live picture.
+        sb.append(",\"since\":").append(uptime.startWallMs()).append(",\"dailyRestart\":").append(uptime.lastDailyRestartMs());
         return sb.toString();
     }
 

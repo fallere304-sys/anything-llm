@@ -20,6 +20,15 @@ final class Alerts {
         return true;
     }
 
+    /** Whether the current low battery was already reported; kept over the daily restart. */
+    synchronized boolean lowReported() {
+        return lowReported;
+    }
+
+    synchronized void restoreLowReported(boolean reported) {
+        lowReported = reported;
+    }
+
     /** Once when the battery gets low; again only after it has recovered. */
     synchronized String lowBattery(int pct) {
         if (pct < 0) return null;

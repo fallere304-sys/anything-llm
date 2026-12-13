@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
@@ -114,10 +115,14 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+        // Right after the daily restart nobody is here: come up dark, and do not wake a screen that is off.
+        boolean restarted = App.afterDailyRestart(this);
+        if (!restarted || ((PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
+        }
         applyScreenPolicy();
-        startDark = getIntent().getBooleanExtra(EXTRA_START_DARK, false);
+        startDark = restarted || getIntent().getBooleanExtra(EXTRA_START_DARK, false);
         setContentView(R.layout.activity_main);
         preview = (ImageView) findViewById(R.id.preview);
         status = (TextView) findViewById(R.id.status);
@@ -249,7 +254,7 @@ public class MainActivity extends Activity {
         boolean owner = Kiosk.isDeviceOwner(this);
         kioskButton.setVisibility(owner ? View.VISIBLE : View.GONE);
         Kiosk.enterIfNeeded(this);
-        if (owner && !kioskOffered && !Kiosk.enabled(this)) {
+        if (owner && !kioskOffered && !Kiosk.enabled(this) && !App.afterDailyRestart(this)) {
             // This app was made the device owner (adb) but the kiosk is not set up yet: ask for the PIN.
             kioskOffered = true;
             startActivity(new Intent(this, KioskAdminActivity.class));

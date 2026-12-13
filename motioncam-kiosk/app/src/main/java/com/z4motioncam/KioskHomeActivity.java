@@ -32,6 +32,16 @@ public class KioskHomeActivity extends Activity {
         }
     };
 
+    /** Put up by Android itself right after the daily restart: stays dark and hands over at once. */
+    private boolean afterRestart;
+
+    private void setBrightness(float value) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.screenBrightness = value;
+        lp.buttonBrightness = value;
+        getWindow().setAttributes(lp);
+    }
+
     private void restartIdleTimer() {
         ui.removeCallbacks(toDarkCamera);
         ui.postDelayed(toDarkCamera, AppSettings.DIM_TIMEOUT_MS);
@@ -67,6 +77,8 @@ public class KioskHomeActivity extends Activity {
             row.addView(b, lp);
         }
         setContentView(row);
+        afterRestart = App.afterDailyRestart(this);
+        if (afterRestart) setBrightness(0f); // before the first frame: no bright buttons at 05:00
     }
 
     @Override
@@ -85,17 +97,26 @@ public class KioskHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Kiosk.enterIfNeeded(this);
-        restartIdleTimer();
+        boolean handOver = afterRestart && App.afterDailyRestart(this); // not when first shown much later
+        afterRestart = false;
+        if (handOver) {
+            toDarkCamera.run();
+        } else {
+            setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+            restartIdleTimer();
+        }
     }
 
     @Override
     protected void onPause() {
         ui.removeCallbacks(toDarkCamera);
+        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         super.onPause();
     }
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         restartIdleTimer();
         return super.dispatchTouchEvent(ev);
     }

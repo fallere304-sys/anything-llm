@@ -35,6 +35,17 @@ public class NotifyTest {
     }
 
     @Test
+    public void aReportedLowBatteryStaysReportedOverTheDailyRestart() {
+        Alerts before = new Alerts();
+        assertNotNull(before.lowBattery(25));
+        Alerts after = new Alerts();
+        after.restoreLowReported(before.lowReported());
+        assertNull(after.lowBattery(24));
+        assertNull(after.lowBattery(Alerts.RECOVERED_PCT));
+        assertNotNull(after.lowBattery(29));
+    }
+
+    @Test
     public void lowBatteryOnceUntilRecovered() {
         Alerts a = new Alerts();
         assertNull(a.lowBattery(31));

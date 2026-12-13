@@ -68,6 +68,16 @@ public class DailyRestartTest {
     }
 
     @Test
+    public void screensStayDarkOnlyShortlyAfterTheRestart() {
+        long at = 50 * 3600_000L; // time since the phone was started
+        assertTrue(DailyRestart.justRestarted(at, at));
+        assertTrue(DailyRestart.justRestarted(at + DailyRestart.QUIET_AFTER_MS - 1, at));
+        assertFalse(DailyRestart.justRestarted(at + DailyRestart.QUIET_AFTER_MS, at));
+        assertFalse(DailyRestart.justRestarted(30_000L, at)); // the phone was restarted since
+        assertFalse(DailyRestart.justRestarted(30_000L, 0)); // never restarted
+    }
+
+    @Test
     public void notRightAfterAStartOrWithAnUnsetClock() {
         assertFalse(DailyRestart.due(FIVE + MIN, "", DailyRestart.MIN_RUNNING_MS - 1));
         assertTrue(DailyRestart.due(FIVE + MIN, "", DailyRestart.MIN_RUNNING_MS));
