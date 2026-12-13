@@ -5,6 +5,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -572,5 +573,26 @@ public class HttpServerTest {
         assertTrue(post(url, "").head.startsWith("HTTP/1.0 401"));
         password = "changed";
         assertTrue(get(url).head.startsWith("HTTP/1.0 401"));
+    }
+
+    @Test(timeout = 10_000)
+    public void aRequestThatTricklesInIsCutOff() throws Exception {
+        server.requestDeadlineMs = 500;
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", server.port())) {
+            java.io.OutputStream out = s.getOutputStream();
+            out.write("GET / HTTP/1.0\r\nX-Slow: ".getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            long start = System.nanoTime();
+            try {
+                for (int i = 0; i < 80; i++) { // a byte every 100 ms never trips the read timeout
+                    out.write('a');
+                    out.flush();
+                    Thread.sleep(100);
+                }
+                fail("the connection stayed open");
+            } catch (IOException closed) {
+                assertTrue(System.nanoTime() - start < 5_000_000_000L);
+            }
+        }
     }
 }

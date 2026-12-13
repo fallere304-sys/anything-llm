@@ -22,6 +22,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TimeZone;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -85,6 +89,12 @@ final class HttpServer {
     /** The video live picture: /live/<ticket>/index.m3u8 and /live/<ticket>/seg<n>.ts. */
     private static final Pattern LIVE_PATH = Pattern.compile("/live/([0-9a-f]{32})/(?:index\\.m3u8|seg([0-9]{1,18})\\.ts)");
     private static final int READ_TIMEOUT_MS = 15_000;
+    /**
+     * The whole request (TLS handshake included) has to arrive within this time. The read timeout alone
+     * lets a client that sends a byte now and then keep a connection for ever, without any password.
+     */
+    long requestDeadlineMs = 20_000L;
+    private ScheduledExecutorService deadlines;
     private static final int MAX_BODY_BYTES = 256 * 1024;
     /** After refusing an upload, a body up to this size is read and dropped so the client sees the answer. */
     private static final long DRAIN_LIMIT = 2L * 1024 * 1024;
@@ -156,6 +166,9 @@ final class HttpServer {
         server.bind(new InetSocketAddress(port));
         pool = new ThreadPoolExecutor(0, MAX_CONNECTIONS, 30, TimeUnit.SECONDS,
                 new SynchronousQueue<Runnable>());
+        ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1);
+        timer.setRemoveOnCancelPolicy(true);
+        deadlines = timer;
         running = true;
         acceptThread = new Thread(new Runnable() {
             @Override
@@ -174,6 +187,7 @@ final class HttpServer {
             sockets.clear();
         }
         if (pool != null) pool.shutdownNow();
+        if (deadlines != null) deadlines.shutdownNow();
         if (acceptThread != null) {
             try {
                 acceptThread.join(2000);
@@ -224,20 +238,31 @@ final class HttpServer {
         }
     }
 
-    private void serve(Socket s) {
+    private void serve(final Socket s) {
+        ScheduledFuture<?> deadline = null;
         try {
             if (localOnly && !NetUtil.isLocalAddress(s.getInetAddress())) return;
             s.setSoTimeout(READ_TIMEOUT_MS);
             s.setTcpNoDelay(true);
             InputStream in = new BufferedInputStream(s.getInputStream());
             OutputStream out = s.getOutputStream();
+            deadline = deadlines.schedule(new Runnable() {
+                @Override
+                public void run() {
+                    closeQuietly(s);
+                }
+            }, requestDeadlineMs, TimeUnit.MILLISECONDS);
             Request req = Request.read(in);
             if (req == null) return;
+            deadline.cancel(false); // answers (live pictures, downloads) may take as long as they need
             handle(req, out, s.getInetAddress().getHostAddress());
             out.flush();
         } catch (IOException ignored) {
             // client disconnected or timed out
+        } catch (RejectedExecutionException ignored) {
+            // the server is stopping
         } finally {
+            if (deadline != null) deadline.cancel(false);
             release(s);
         }
     }
