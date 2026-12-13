@@ -957,6 +957,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (pipeline != null) return;
         pipeline = new CameraPipeline(this, settings, store, hub, pipelineEvents);
         pipeline.setThermalLevel(thermal);
+        pipeline.setBatteryPct(batteryPct);
         pipeline.start();
     }
 
@@ -1024,6 +1025,7 @@ public class CameraService extends Service implements HttpServer.Backend {
                 if (vh != null) vh.setThermal(next); // the viewer backs off with the camera
             }
         }
+        if (pipeline != null) pipeline.setBatteryPct(batteryPct);
         // Heat (CRITICAL: release the camera until it cools), low battery and sleep time are all
         // decided together in applyPolicy.
         applyPolicy();

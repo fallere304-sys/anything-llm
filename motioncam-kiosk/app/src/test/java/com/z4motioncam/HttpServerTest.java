@@ -516,4 +516,61 @@ public class HttpServerTest {
         assertTrue(post("/api/monitoring", "on=maybe", "X-MotionCam-Action: monitoring").head.startsWith("HTTP/1.0 400"));
         assertTrue(monitoringOn);
     }
+
+    private String startVideo(String... headers) throws IOException {
+        java.util.List<String> all = new java.util.ArrayList<>(java.util.Arrays.asList(headers));
+        all.add("X-MotionCam-Action: live");
+        Resp r = post("/api/live", "", all.toArray(new String[0]));
+        assertTrue(r.head, r.head.startsWith("HTTP/1.0 200"));
+        String json = new String(r.body, StandardCharsets.UTF_8);
+        int from = json.indexOf("/live/");
+        return json.substring(from, json.indexOf('"', from));
+    }
+
+    private void feedVideo() {
+        byte[] picture = new byte[300];
+        for (int i = 0; i <= 40; i++) hub.hls.add(picture, i % 20 == 0, i * 100_000L);
+    }
+
+    @Test
+    public void videoNeedsAnAddressFromTheButton() throws IOException {
+        assertTrue(post("/api/live", "").head.startsWith("HTTP/1.0 403"));
+        // Camera off: said at once.
+        assertTrue(post("/api/live", "", "X-MotionCam-Action: live").head.startsWith("HTTP/1.0 503"));
+        hub.hls.setAvailable(true);
+        String url = startVideo();
+        feedVideo();
+        Resp list = get(url + "?t=1");
+        assertTrue(list.head, list.head.startsWith("HTTP/1.0 200"));
+        String text = new String(list.body, StandardCharsets.UTF_8);
+        String segment = text.substring(text.indexOf("seg")).split("\n")[0];
+        String base = url.substring(0, url.lastIndexOf('/') + 1);
+        assertTrue(get(base + segment).head.startsWith("HTTP/1.0 200"));
+        assertTrue(get(base + segment, "Range: bytes=0-1").head.startsWith("HTTP/1.0 206"));
+        assertTrue(get("/live/index.m3u8").head.startsWith("HTTP/1.0 404"));
+        assertTrue(get("/live/00000000000000000000000000000000/index.m3u8").head.startsWith("HTTP/1.0 404"));
+    }
+
+    @Test
+    public void videoWithoutThePasswordOnlyWithAnAddressMadeWithIt() throws IOException {
+        hub.hls.setAvailable(true);
+        String lan = startVideo();
+        useRemote();
+        password = "secret";
+        String auth = "Authorization: Basic " + java.util.Base64.getEncoder()
+                .encodeToString("u:secret".getBytes(StandardCharsets.UTF_8));
+        assertTrue(post("/api/live", "", "X-MotionCam-Action: live").head.startsWith("HTTP/1.0 401"));
+        String url = startVideo(auth);
+        feedVideo();
+        assertTrue(get(url + "?t=1").head.startsWith("HTTP/1.0 200"));
+        assertTrue(get(lan).head.startsWith("HTTP/1.0 401")); // made on the home network
+        assertTrue(get("/live/00000000000000000000000000000000/index.m3u8").head.startsWith("HTTP/1.0 401"));
+        // It opens nothing else.
+        String base = url.substring(0, url.lastIndexOf('/') + 1);
+        assertTrue(get(base + "other").head.startsWith("HTTP/1.0 401"));
+        assertTrue(get(base + "../../api/status").head.startsWith("HTTP/1.0 401"));
+        assertTrue(post(url, "").head.startsWith("HTTP/1.0 401"));
+        password = "changed";
+        assertTrue(get(url).head.startsWith("HTTP/1.0 401"));
+    }
 }

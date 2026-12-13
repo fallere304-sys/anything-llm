@@ -12,11 +12,15 @@ final class TsMuxer {
     private static final int PID_VIDEO = 0x100;
     /** A picture is shown this long after its clock reference (90 kHz): room for the decoder. */
     private static final long DECODE_DELAY = 18_000L;
-    private static final byte[] AUD = {0, 0, 0, 1, 0x09, (byte) 0xF0};
 
     private int patCounter;
     private int pmtCounter;
     private int videoCounter;
+    /** Reused for every packet and picture: hundreds of packets a second would otherwise be garbage. */
+    private final byte[] packet = new byte[PACKET];
+    /** The PES header followed by the access unit delimiter; the time stamp is filled in per picture. */
+    private final byte[] head = {0, 0, 1, (byte) 0xE0, 0, 0, (byte) 0x80, (byte) 0x80, 5, 0, 0, 0, 0, 0,
+            0, 0, 0, 1, 0x09, (byte) 0xF0};
 
     /** PAT and PMT: every segment starts with them so it can be played on its own. */
     void tables(ByteArrayOutputStream out) {
@@ -58,23 +62,21 @@ final class TsMuxer {
     void frame(ByteArrayOutputStream out, byte[] au, boolean key, long ptsUs) {
         long clock = ptsUs * 9 / 100;
         long pts = (clock + DECODE_DELAY) & 0x1FFFFFFFFL;
-        ByteArrayOutputStream pes = new ByteArrayOutputStream(au.length + 32);
-        byte[] head = {0, 0, 1, (byte) 0xE0, 0, 0, (byte) 0x80, (byte) 0x80, 5,
-                (byte) (0x21 | ((pts >> 29) & 0x0E)), (byte) (pts >> 22), (byte) (((pts >> 14) & 0xFE) | 1),
-                (byte) (pts >> 7), (byte) (((pts << 1) & 0xFE) | 1)};
-        pes.write(head, 0, head.length);
-        pes.write(AUD, 0, AUD.length);
-        pes.write(au, 0, au.length);
-        byte[] data = pes.toByteArray();
+        head[9] = (byte) (0x21 | ((pts >> 29) & 0x0E));
+        head[10] = (byte) (pts >> 22);
+        head[11] = (byte) (((pts >> 14) & 0xFE) | 1);
+        head[12] = (byte) (pts >> 7);
+        head[13] = (byte) (((pts << 1) & 0xFE) | 1);
 
+        int total = head.length + au.length;
         int off = 0;
         boolean first = true;
-        while (off < data.length) {
-            byte[] p = new byte[PACKET];
+        byte[] p = packet;
+        while (off < total) {
             p[0] = 0x47;
             p[1] = (byte) ((first ? 0x40 : 0) | PID_VIDEO >> 8);
             p[2] = (byte) PID_VIDEO;
-            int left = data.length - off;
+            int left = total - off;
             int adaptation = first ? 8 : 0; // length byte, flags, 6 bytes clock reference
             if (left < PACKET - 4 - adaptation) adaptation = PACKET - 4 - left; // stuffing
             p[3] = (byte) ((adaptation > 0 ? 0x30 : 0x10) | (videoCounter++ & 15));
@@ -98,7 +100,10 @@ final class TsMuxer {
                 }
             }
             int n = PACKET - 4 - adaptation;
-            System.arraycopy(data, off, p, 4 + adaptation, n);
+            int at = 4 + adaptation;
+            int fromHead = Math.max(0, Math.min(n, head.length - off));
+            if (fromHead > 0) System.arraycopy(head, off, p, at, fromHead);
+            if (n > fromHead) System.arraycopy(au, off + fromHead - head.length, p, at + fromHead, n - fromHead);
             off += n;
             first = false;
             out.write(p, 0, PACKET);

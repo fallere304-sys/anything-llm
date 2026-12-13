@@ -89,6 +89,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
     private static final long PERSON_STATUS_HOLD_MS = 10_000L;
 
     private volatile ThermalPolicy.Level level = ThermalPolicy.Level.NORMAL;
+    private volatile int batteryPct = -1;
     private long lastAnalyzeMs;
     private long lastLiveMs;
     private static final long LIVE_RETRY_MS = 60_000L;
@@ -192,6 +193,11 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
 
     void setThermalLevel(ThermalPolicy.Level l) {
         level = l;
+    }
+
+    /** 0..100, or -1 when unknown. */
+    void setBatteryPct(int pct) {
+        batteryPct = pct;
     }
 
     boolean isRunning() {
@@ -336,6 +342,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             sink = null;
         }
         running = false;
+        hub.hls.setAvailable(false); // nobody waits for a video that cannot come
         hub.clear();
     }
 
@@ -367,6 +374,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         } catch (RuntimeException e) {
             Log.e(TAG, "frame processing failed", e);
             error = "処理エラー: " + e.getMessage();
+            dropLive(SystemClock.elapsedRealtime()); // a second encoder may be what broke it
             stopRecording();
         } finally {
             if (camera != null) camera.addCallbackBuffer(data);
@@ -425,8 +433,9 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             }
         }
 
-        boolean video = hub.hls.isWanted();
-        if (video) feedLive(frame, now, l);
+        boolean affordable = LiveHls.mayEncode(l, batteryPct);
+        hub.hls.setAvailable(affordable);
+        if (affordable && hub.hls.isWanted()) feedLive(frame, now, l);
         else closeLive();
 
         boolean wanted = hub.isWanted(System.currentTimeMillis());
@@ -443,7 +452,8 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             hub.publish(jpegBuf.toByteArray());
         }
 
-        updateSensorRate(wanted || video || recorder.isRecording(), l, now);
+        // The video needs no more frames than the idle rate delivers, so it does not speed the sensor up.
+        updateSensorRate(wanted || recorder.isRecording(), l, now);
     }
 
     /** Encodes the live picture as video while a player asks for it. */
@@ -465,8 +475,8 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         } catch (IOException | RuntimeException e) {
             // Only this view is lost: detection and recording go on.
             Log.w(TAG, "live video failed", e);
-            closeLive();
-            liveRetryMs = now + LIVE_RETRY_MS;
+            dropLive(now);
+            liveRetryMs = now + LIVE_RETRY_MS; // also when the encoder could not even be made
             events.event("小窓用のライブ映像を作れませんでした（録画と検知は続きます）");
         }
     }
@@ -475,7 +485,15 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         if (liveEncoder != null) {
             liveEncoder.close();
             liveEncoder = null;
+            hub.hls.reset(); // free the memory, and never show these pictures to a later viewer as live
         }
+    }
+
+    /** After a failure: no new second encoder for a while. */
+    private void dropLive(long now) {
+        if (liveEncoder == null) return;
+        closeLive();
+        liveRetryMs = now + LIVE_RETRY_MS;
     }
 
     /**
@@ -571,8 +589,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             } catch (IOException | RuntimeException e) {
                 if (liveEncoder == null) throw e;
                 // A phone may only have room for one encoder: the recording comes first.
-                closeLive();
-                liveRetryMs = now + LIVE_RETRY_MS;
+                dropLive(now);
                 part = store.newPartFile(ServerClock.APP.now());
                 recorder.start(part, now);
             }

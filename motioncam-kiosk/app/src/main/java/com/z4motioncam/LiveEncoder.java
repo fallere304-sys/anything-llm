@@ -28,6 +28,7 @@ final class LiveEncoder {
     private final int colorFormat;
     private final int stride;
     private final int sliceHeight;
+    /** Null when the frame needs neither turning nor cropping. */
     private final byte[] turned;
     private final byte[] converted;
     private final TimeStamper stamper;
@@ -71,7 +72,8 @@ final class LiveEncoder {
         codec = c;
         stride = s;
         sliceHeight = sh;
-        turned = new byte[width * height * 3 / 2];
+        boolean asIs = rotation == 0 && cropWidth == srcWidth && cropHeight == srcHeight;
+        turned = asIs ? null : new byte[width * height * 3 / 2];
         converted = new byte[stride * sliceHeight * 3 / 2];
         stamper = timestamp ? new TimeStamper(width, height, stride, sliceHeight, colorFormat, 0) : null;
     }
@@ -85,8 +87,10 @@ final class LiveEncoder {
             if (in == null || in.capacity() < converted.length) {
                 codec.queueInputBuffer(idx, 0, 0, ptsUs, 0);
             } else {
-                Nv21.cropRotate(nv21, srcWidth, srcHeight, cropWidth, cropHeight, rotation, turned);
-                VideoRecorder.convert(turned, converted, width, height, stride, sliceHeight, colorFormat);
+                if (turned != null) {
+                    Nv21.cropRotate(nv21, srcWidth, srcHeight, cropWidth, cropHeight, rotation, turned);
+                }
+                VideoRecorder.convert(turned != null ? turned : nv21, converted, width, height, stride, sliceHeight, colorFormat);
                 if (stamper != null) stamper.stamp(converted, wallMs, ServerClock.APP.trusted());
                 // By the clock, not by frame count: fewer frames come when the phone is warm.
                 if (ptsUs - keyAskedUs >= LiveHls.SEGMENT_US) {

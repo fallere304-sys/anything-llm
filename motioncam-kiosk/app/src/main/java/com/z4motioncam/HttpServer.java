@@ -25,12 +25,15 @@ import java.util.TimeZone;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.Deflater;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import javax.net.ServerSocketFactory;
 import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
 
 /**
  * Minimal HTTP/1.0 server for the LAN: web page, MJPEG live view, recordings with Range support.
@@ -77,6 +80,10 @@ final class HttpServer {
     /** The viewer page keeps up to three live pictures open besides its other requests. */
     private static final int MAX_CONNECTIONS = 16;
     private static final int MAX_STREAMS = 3;
+    /** Video segments sent at the same time: stalled players must not take the whole pool. */
+    private static final int MAX_SEGMENT_SENDS = 6;
+    /** The video live picture: /live/<ticket>/index.m3u8 and /live/<ticket>/seg<n>.ts. */
+    private static final Pattern LIVE_PATH = Pattern.compile("/live/([0-9a-f]{32})/(?:index\\.m3u8|seg([0-9]{1,18})\\.ts)");
     private static final int READ_TIMEOUT_MS = 15_000;
     private static final int MAX_BODY_BYTES = 256 * 1024;
     /** After refusing an upload, a body up to this size is read and dropped so the client sees the answer. */
@@ -103,6 +110,9 @@ final class HttpServer {
     private final boolean requirePassword;
     private final AuthLimiter limiter = new AuthLimiter(MAX_AUTH_FAILURES, AUTH_WINDOW_MS, AUTH_BLOCK_MS, AuthLimiter.SYSTEM);
     private volatile ViewerHandler viewer;
+    /** Per server: an address made on the home network is worth nothing on the Internet-facing one. */
+    private final LiveTickets tickets = new LiveTickets(LiveTickets.MONOTONIC);
+    private int segmentSends;
     private final Set<Socket> sockets = new HashSet<>();
     private ServerSocket server;
     private ThreadPoolExecutor pool;
@@ -193,10 +203,14 @@ final class HttpServer {
                     }
                 });
             } catch (RuntimeException rejected) {
-                try {
-                    writeSimple(s.getOutputStream(), 503, "text/plain", "busy\n".getBytes(UTF8), false);
-                } catch (IOException ignored) {
-                    // client gone
+                // Not over TLS: writing would run the handshake here, and a silent client would
+                // then stop all further connections from being accepted.
+                if (!(s instanceof SSLSocket)) {
+                    try {
+                        writeSimple(s.getOutputStream(), 503, "text/plain", "busy\n".getBytes(UTF8), false);
+                    } catch (IOException ignored) {
+                        // client gone
+                    }
                 }
                 release(s);
             }
@@ -230,6 +244,8 @@ final class HttpServer {
 
     private void handle(Request req, OutputStream out, String clientIp) throws IOException {
         boolean head = "HEAD".equals(req.method);
+        Matcher live = LIVE_PATH.matcher(req.path);
+        boolean isLive = (head || "GET".equals(req.method)) && live.matches();
         if (requirePassword) {
             String pw = backend.password();
             if (pw == null || pw.isEmpty()) {
@@ -240,6 +256,12 @@ final class HttpServer {
             if (limiter.isBlocked(AuthLimiter.key(clientIp))) {
                 writeSimple(out, 429, "text/plain; charset=utf-8",
                         "パスワードの誤りが続いたため一時的にブロックしています。15分後に再試行してください\n".getBytes(UTF8), head);
+                return;
+            }
+            // The one thing served without the password (see LiveTickets). Neither counts as a
+            // right nor as a wrong password.
+            if (isLive && tickets.admits(live.group(1), pw, AuthLimiter.key(clientIp))) {
+                serveLive(req, live, out, head);
                 return;
             }
             String auth = req.headers.get("authorization");
@@ -256,6 +278,15 @@ final class HttpServer {
         ViewerHandler v = viewer;
         if (v != null && v.handles(req.path)) {
             v.handle(req, out, java.net.InetAddress.getByName(clientIp), requirePassword);
+            return;
+        }
+        if (isLive) {
+            if (tickets.valid(live.group(1), backend.password())) serveLive(req, live, out, head);
+            else writeSimple(out, 404, "text/plain", "expired\n".getBytes(UTF8), head);
+            return;
+        }
+        if ("POST".equals(req.method) && req.path.equals("/api/live")) {
+            handleLiveStart(req, out, AuthLimiter.key(clientIp));
             return;
         }
         if ("POST".equals(req.method)) {
@@ -284,11 +315,6 @@ final class HttpServer {
                     recordingsJson(backend.store(), backend.store().list()).getBytes(UTF8), head);
         } else if (path.equals("/snapshot.jpg")) {
             serveSnapshot(out, head);
-        } else if (path.equals("/live/index.m3u8")) {
-            servePlaylist(out, head);
-        } else if (path.startsWith("/live/seg") && path.endsWith(".ts")) {
-            serveSegment(out, path.substring("/live/seg".length(), path.length() - 3),
-                    req.headers.get("range"), head);
         } else if (path.equals("/stream.mjpg")) {
             serveMjpeg(out, head);
         } else if (path.startsWith("/thumb/")) {
@@ -556,29 +582,75 @@ final class HttpServer {
         }
     }
 
+    /** A new address for the video live picture: one press of the button on the page. */
+    private void handleLiveStart(Request req, OutputStream out, String client) throws IOException {
+        // Same cross-origin protection as the other actions (see /api/delete below).
+        if (!"live".equals(action(req))) {
+            writeSimple(out, 403, "text/plain", "forbidden\n".getBytes(UTF8), false);
+            return;
+        }
+        if (!backend.frames().hls.isAvailable()) {
+            writeSimple(out, 503, "text/plain", "unavailable\n".getBytes(UTF8), false);
+            return;
+        }
+        String id = tickets.issue(client, backend.password());
+        writeJson(out, 200, "{\"url\":\"/live/" + id + "/index.m3u8\",\"minutes\":"
+                + LiveTickets.LIFETIME_MS / 60_000L + "}");
+    }
+
+    private void serveLive(Request req, Matcher live, OutputStream out, boolean head) throws IOException {
+        String number = live.group(2);
+        if (number == null) {
+            // Every start of a player has its own "t"; its reloads repeat it.
+            servePlaylist(out, live.group(1) + req.query.get("t"), head);
+        } else {
+            serveSegment(out, Long.parseLong(number), req.headers.get("range"), head);
+        }
+    }
+
     private static final long PLAYLIST_WAIT_MS = 10_000L;
 
-    private void servePlaylist(OutputStream out, boolean head) throws IOException {
+    private void servePlaylist(OutputStream out, String player, boolean head) throws IOException {
+        if (head) { // asking about it must not start the encoder
+            out.write(("HTTP/1.0 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\n"
+                    + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n").getBytes(UTF8));
+            return;
+        }
         String list;
         try {
-            list = backend.frames().hls.playlist(head ? 0 : PLAYLIST_WAIT_MS);
+            list = backend.frames().hls.playlist(player, PLAYLIST_WAIT_MS);
         } catch (InterruptedException e) {
             return;
         }
         if (list == null) {
-            writeSimple(out, 503, "text/plain", "camera not ready\n".getBytes(UTF8), head);
+            writeSimple(out, 503, "text/plain", "camera not ready\n".getBytes(UTF8), false);
         } else {
-            writeSimple(out, 200, "application/vnd.apple.mpegurl", list.getBytes(UTF8), head);
+            writeSimple(out, 200, "application/vnd.apple.mpegurl", list.getBytes(UTF8), false);
         }
     }
 
     /** iPhones ask for byte ranges of media, so these are answered. */
-    private void serveSegment(OutputStream out, String number, String range, boolean head) throws IOException {
-        byte[] data = number.matches("[0-9]{1,18}") ? backend.frames().hls.segment(Long.parseLong(number)) : null;
-        if (data == null) {
-            writeSimple(out, 404, "text/plain", "not found\n".getBytes(UTF8), head);
-            return;
+    private void serveSegment(OutputStream out, long number, String range, boolean head) throws IOException {
+        synchronized (this) {
+            if (segmentSends >= MAX_SEGMENT_SENDS) {
+                writeSimple(out, 503, "text/plain", "busy\n".getBytes(UTF8), head);
+                return;
+            }
+            segmentSends++;
         }
+        try {
+            byte[] data = backend.frames().hls.segment(number);
+            if (data == null) writeSimple(out, 404, "text/plain", "not found\n".getBytes(UTF8), head);
+            else sendSegment(out, data, range, head);
+        } finally {
+            synchronized (this) {
+                segmentSends--;
+            }
+        }
+    }
+
+    private static void sendSegment(OutputStream out, byte[] data, String range, boolean head)
+            throws IOException {
         long[] r = parseRange(range, data.length);
         if (r == null) {
             out.write(("HTTP/1.0 416 Range Not Satisfiable\r\nContent-Range: bytes */" + data.length

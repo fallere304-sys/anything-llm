@@ -6,17 +6,26 @@ import java.util.List;
 
 /**
  * The live picture as HLS, so that an iPhone can show it picture-in-picture (the MJPEG stream of the
- * camera page cannot be). Holds the last few segments in memory. Pictures are only encoded while
- * someone keeps asking ({@link #isWanted}). Pure Java; all methods are thread-safe.
+ * camera page cannot be). Holds the last few segments in memory. Pictures are only encoded while a
+ * player is really playing ({@link #isWanted}): fetching segments keeps it going, asking for the
+ * playlist alone (a paused player does that for ever) only for a short start-up time. Pure Java; all
+ * methods are thread-safe.
  */
 final class LiveHls {
     static final long SEGMENT_US = 2_000_000L;
     static final int TARGET_SECONDS = 3;
     private static final int KEEP = 6;
-    private static final long WANTED_MS = 15_000L;
+    /** Encoding stops this long after the last segment was fetched. */
+    static final long WANTED_MS = 15_000L;
+    /** A new player has this long from its first playlist request to fetch its first segment. */
+    static final long START_GRACE_MS = 20_000L;
+    /** Below this battery level the second encoder stays off (the plain live picture still works). */
+    static final int MIN_BATTERY_PCT = 30;
     /** Pictures further apart than this do not belong to one segment (the camera paused). */
     private static final long GAP_US = 4_000_000L;
     private static final int MAX_WAITERS = 4;
+    /** Players remembered, so that only a new one gets the start-up time. */
+    private static final int MAX_PLAYERS = 8;
 
     private static final class Segment {
         final long seq;
@@ -34,39 +43,64 @@ final class LiveHls {
 
     private final TsMuxer muxer = new TsMuxer();
     private final List<Segment> segments = new ArrayList<>();
-    private ByteArrayOutputStream current;
+    private final List<String> players = new ArrayList<>();
+    /** The segment being written; reused, so that a long view does not churn the memory. */
+    private final ByteArrayOutputStream current = new ByteArrayOutputStream(1024);
+    private boolean open;
     private long startUs;
     private long lastUs;
     private long nextSeq;
     private long discontinuitySeq;
     private boolean breakPending;
-    private long requestedAtMs = Long.MIN_VALUE / 2;
+    private final AuthLimiter.Clock clock;
+    private long listAskedMs = Long.MIN_VALUE / 2;
+    private long segmentAskedMs = Long.MIN_VALUE / 2;
+    private long startedMs = Long.MIN_VALUE / 2;
     private int waiters;
+    /** The camera runs and may encode; while false nobody is made to wait. */
+    private boolean available;
     private boolean closed;
 
     LiveHls() {
-        this(System.currentTimeMillis() / 1000);
+        this(System.currentTimeMillis() / 1000, LiveTickets.MONOTONIC);
     }
 
     /** @param firstSeq differs from start to start, so that a player never mixes up old segments */
-    LiveHls(long firstSeq) {
+    LiveHls(long firstSeq, AuthLimiter.Clock clock) {
         nextSeq = firstSeq;
+        this.clock = clock;
     }
 
-    private static long nowMs() {
-        return System.nanoTime() / 1_000_000L;
+    /** Whether the phone can afford the second encoder right now. */
+    static boolean mayEncode(ThermalPolicy.Level level, int batteryPct) {
+        if (level.ordinal() >= ThermalPolicy.Level.HOT.ordinal()) return false;
+        return batteryPct < 0 || batteryPct >= MIN_BATTERY_PCT; // -1: the level cannot be read
+    }
+
+    synchronized void setAvailable(boolean on) {
+        if (available == on) return;
+        available = on;
+        if (!on) reset();
+        notifyAll();
+    }
+
+    synchronized boolean isAvailable() {
+        return available;
     }
 
     synchronized boolean isWanted() {
-        return nowMs() - requestedAtMs < WANTED_MS;
+        long now = clock.nowMs();
+        return now - segmentAskedMs < WANTED_MS
+                || (now - listAskedMs < WANTED_MS && now - startedMs < START_GRACE_MS);
     }
 
     synchronized void add(byte[] au, boolean key, long ptsUs) {
-        if (current != null && (ptsUs - lastUs > GAP_US || ptsUs <= lastUs)) drop();
-        if (current != null && key && ptsUs - startUs >= SEGMENT_US - 100_000L) finish(ptsUs);
-        if (current == null) {
+        if (open && (ptsUs - lastUs > GAP_US || ptsUs <= lastUs)) drop();
+        if (open && key && ptsUs - startUs >= SEGMENT_US - 100_000L) finish(ptsUs);
+        if (!open) {
             if (!key) return; // a segment must be playable on its own
-            current = new ByteArrayOutputStream(256 * 1024);
+            open = true;
+            current.reset();
             muxer.tables(current);
             startUs = ptsUs;
         }
@@ -77,7 +111,7 @@ final class LiveHls {
     private void finish(long endUs) {
         segments.add(new Segment(nextSeq++, (endUs - startUs) / 1000, current.toByteArray(), breakPending));
         breakPending = false;
-        current = null;
+        open = false;
         while (segments.size() > KEEP) {
             if (segments.remove(0).discontinuity) discontinuitySeq++;
         }
@@ -85,11 +119,11 @@ final class LiveHls {
     }
 
     private void drop() {
-        current = null;
+        open = false;
         breakPending = true;
     }
 
-    /** The camera stopped: nothing old must be shown as live afterwards. */
+    /** Encoding stopped: nothing old must be kept, or shown as live afterwards. */
     synchronized void reset() {
         for (Segment s : segments) {
             if (s.discontinuity) discontinuitySeq++;
@@ -104,23 +138,33 @@ final class LiveHls {
     }
 
     /**
-     * The playlist; asking for it keeps the encoder running. Waits for the first two segments.
+     * The playlist. Waits for the first two segments while the camera can deliver them.
      *
+     * @param player differs for every newly started player (not for its reloads)
      * @return null when there is no picture
      */
-    synchronized String playlist(long waitMs) throws InterruptedException {
-        requestedAtMs = nowMs();
+    synchronized String playlist(String player, long waitMs) throws InterruptedException {
+        long now = clock.nowMs();
+        if (!players.contains(player)) {
+            if (players.size() >= MAX_PLAYERS) players.remove(0);
+            players.add(player);
+            startedMs = now;
+        } else if (now - listAskedMs >= WANTED_MS && now - segmentAskedMs >= WANTED_MS) {
+            startedMs = now; // silent for a while and back again: a fresh start
+        }
+        listAskedMs = now;
+        if (!available) return null;
         if (segments.size() < 2 && waiters < MAX_WAITERS) {
             waiters++;
             try {
-                long deadline = nowMs() + waitMs;
-                for (long left = waitMs; segments.size() < 2 && !closed && left > 0; left = deadline - nowMs()) {
-                    wait(left);
+                long deadline = now + waitMs;
+                for (long left = waitMs; segments.size() < 2 && available && !closed && isWanted() && left > 0;
+                        left = deadline - clock.nowMs()) {
+                    wait(Math.min(left, 1000L));
                 }
             } finally {
                 waiters--;
             }
-            requestedAtMs = nowMs();
         }
         if (segments.isEmpty()) return null;
         StringBuilder sb = new StringBuilder("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:");
@@ -135,8 +179,9 @@ final class LiveHls {
         return sb.toString();
     }
 
+    /** A player asking for a segment is playing, even when that segment is already gone. */
     synchronized byte[] segment(long seq) {
-        requestedAtMs = nowMs();
+        segmentAskedMs = clock.nowMs();
         for (Segment s : segments) {
             if (s.seq == seq) return s.data;
         }

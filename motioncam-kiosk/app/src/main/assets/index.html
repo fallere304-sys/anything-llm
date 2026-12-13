@@ -137,8 +137,9 @@
     <button type="button" class="secondary hidden" id="pipStart">小窓にする</button></p>
   <div id="videoBox" class="hidden">
     <video id="liveVideo" controls playsinline muted></video>
-    <div class="meta">ピクチャインピクチャ用の映像です。表示まで数秒かかり、実際より5〜10秒ほど遅れます。</div>
+    <div class="meta">ピクチャインピクチャ用の映像です。表示まで数秒かかり、実際より5〜10秒ほど遅れます。電池と発熱を抑えるため、30分で自動停止します。</div>
   </div>
+  <div id="videoMsg" class="meta" role="status"></div>
 
   <!-- The sticky toolbar stays pinned only while this section is on screen. -->
   <section>
@@ -298,42 +299,88 @@
   toggle.onclick = function () { if (liveOn) stopLive(); else startLive(); };
 
   // ---- live as video (HLS): the only kind of live picture an iPhone can show picture-in-picture ----
-  var video = $('liveVideo'), videoOn = false, videoRetry = null;
-  var videoButton = $('videoMode'), pipButton = $('pipStart');
+  var video = $('liveVideo'), videoOn = false, videoRetry = null, videoIdle = null;
+  var videoButton = $('videoMode'), pipButton = $('pipStart'), videoMsg = $('videoMsg');
+  // videoUrl is the address from the phone for this press of the button (it runs out on its own).
+  var videoUrl = null, videoUntil = 0, videoFails = 0, videoPaused = false, videoPress = 0;
+  var VIDEO_IDLE_MS = 30 * 1000, VIDEO_MAX_FAILS = 6;
   show(videoButton, !!(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')));
   function playVideo() {
-    video.src = '/live/index.m3u8?t=' + new Date().getTime();
+    videoPaused = false;
+    video.src = videoUrl + '?t=' + new Date().getTime();
     var p = video.play();
     if (p && p['catch']) p['catch'](function () {});
+  }
+  function dropVideo() {
+    clearTimeout(videoRetry);
+    clearTimeout(videoIdle);
+    videoUrl = null;
+    show(pipButton, false);
+    video.pause();
+    video.removeAttribute('src');
+    video.load(); // without this the player goes on asking the phone
   }
   function setVideo(on) {
     if (on === videoOn) return;
     videoOn = on;
-    clearTimeout(videoRetry);
+    videoPress++;
     show($('videoBox'), on);
     show(toggle, !on);
+    videoMsg.textContent = '';
     videoButton.textContent = on ? '通常のライブに戻す' : '小窓用の映像にする';
-    if (on) {
-      stopLive();
-      show(paused, false);
-      playVideo();
-    } else {
-      show(pipButton, false);
-      video.pause();
-      video.removeAttribute('src');
-      video.load();
+    if (!on) {
+      dropVideo();
       startLive();
+      return;
     }
+    stopLive();
+    show(paused, false);
+    var press = videoPress;
+    request('POST', '/api/live', '', { 'X-MotionCam-Action': 'live' }, function (err, text) {
+      if (press !== videoPress) return;
+      var data = null;
+      if (!err) try { data = JSON.parse(text); } catch (e) { data = null; }
+      if (!data) return endVideo('いまは小窓用の映像を出せません（カメラの停止中・高温・電池が30%未満など）。');
+      videoUrl = data.url;
+      videoUntil = new Date().getTime() + data.minutes * 60 * 1000;
+      videoFails = 0;
+      playVideo();
+    });
+  }
+  // Stopped on its own: the plain live picture is not restarted, nobody may be looking.
+  function endVideo(why) {
+    videoOn = false;
+    videoPress++;
+    dropVideo();
+    show($('videoBox'), false);
+    show(toggle, true);
+    videoButton.textContent = '小窓用の映像にする';
+    videoMsg.textContent = why;
+    stopLive();
   }
   videoButton.onclick = function () { setVideo(!videoOn); };
   video.addEventListener('playing', function () {
+    videoFails = 0;
+    videoPaused = false;
+    clearTimeout(videoIdle);
     show(pipButton, !!(video.requestPictureInPicture || video.webkitSetPresentationMode));
   });
-  // The camera restarting (or not ready yet) ends the video: ask again.
+  video.addEventListener('play', function () { videoPaused = false; clearTimeout(videoIdle); });
+  // Paused (also: the small window was closed): after a while let go, or the player keeps asking.
+  video.addEventListener('pause', function () {
+    if (!videoUrl || video.ended || video.error) return;
+    videoPaused = true;
+    clearTimeout(videoIdle);
+    videoIdle = setTimeout(function () { endVideo('一時停止が続いたので、小窓用の映像を止めました。'); }, VIDEO_IDLE_MS);
+  });
+  // The camera restarting (or not ready yet) ends the video: ask again, but not for ever.
   function retryVideo() {
-    if (!videoOn) return;
+    if (!videoUrl) return;
     clearTimeout(videoRetry);
-    videoRetry = setTimeout(function () { if (videoOn) playVideo(); }, 3000);
+    if (new Date().getTime() >= videoUntil) return endVideo('30分たったので、小窓用の映像を止めました。');
+    if (videoPaused) return endVideo('一時停止中に映像が切れたので、止めました。');
+    if (++videoFails > VIDEO_MAX_FAILS) return endVideo('小窓用の映像を受け取れないため、止めました。');
+    videoRetry = setTimeout(function () { if (videoUrl) playVideo(); }, 3000 * videoFails);
   }
   video.addEventListener('error', retryVideo);
   video.addEventListener('ended', retryVideo);
@@ -344,6 +391,7 @@
   $('resume').onclick = startLive;
   // Stop streaming when the tab is hidden: the phone only encodes JPEGs while someone watches.
   document.addEventListener('visibilitychange', function () {
+    if (videoOn) return; // the video looks after itself (picture-in-picture goes on while hidden)
     if (document.hidden) stopLive(); else startLive();
   });
 
