@@ -43,7 +43,7 @@ public class TimeStamperTest {
         int h = 480;
         for (int rot : new int[] {0, 90, 180, 270}) {
             byte[] stored = frame(w, h);
-            new TimeStamper(w, h, w, h, NV12, rot).stamp(stored, T);
+            new TimeStamper(w, h, w, h, NV12, rot).stamp(stored, T, true);
             // What the player shows: the stored picture turned clockwise by the rotation hint.
             boolean swap = rot == 90 || rot == 270;
             int dw = swap ? h : w;
@@ -63,7 +63,7 @@ public class TimeStamperTest {
                 }
             }
             byte[] expected = frame(dw, dh);
-            new TimeStamper(dw, dh, dw, dh, NV12, 0).stamp(expected, T);
+            new TimeStamper(dw, dh, dw, dh, NV12, 0).stamp(expected, T, true);
             assertTrue("rotation " + rot, Arrays.equals(Arrays.copyOf(expected, dw * dh), shown));
         }
     }
@@ -74,11 +74,11 @@ public class TimeStamperTest {
         int h = 480;
         byte[] f = frame(w, h);
         TimeStamper s = new TimeStamper(w, h, w, h, NV12, 0);
-        s.stamp(f, T);
+        s.stamp(f, T, true);
         int scale = 2; // 480 lines -> 2x glyphs
         int bw = s.boxWidth();
         int bh = s.boxHeight();
-        assertEquals(19 * 6 * scale - scale + 4 * scale, bw);
+        assertEquals(20 * 6 * scale - scale + 4 * scale, bw);
         assertEquals(7 * scale + 4 * scale, bh);
         int left = 2 * scale;
         int top = h - bh - 2 * scale;
@@ -106,6 +106,21 @@ public class TimeStamperTest {
     }
 
     @Test
+    public void marksATimeNoServerHasConfirmed() {
+        TimeStamper s = new TimeStamper(640, 480, 640, 480, NV12, 0);
+        byte[] sure = frame(640, 480);
+        s.stamp(sure, T, true);
+        byte[] unsure = frame(640, 480);
+        s.stamp(unsure, T, false); // the same second: the picture must still change
+        assertTrue(!Arrays.equals(sure, unsure));
+        // Only the last character cell (the "?") differs.
+        int from = 4 + 4 + 19 * 12;
+        for (int y = 0; y < 480; y++) {
+            for (int x = 0; x < from; x++) assertEquals(sure[y * 640 + x], unsure[y * 640 + x]);
+        }
+    }
+
+    @Test
     public void respectsPaddedI420BuffersAndSecondChanges() {
         int w = 1920;
         int h = 1080;
@@ -114,17 +129,17 @@ public class TimeStamperTest {
         byte[] a = frame(stride, slice);
         byte[] b = frame(stride, slice);
         TimeStamper s = new TimeStamper(w, h, stride, slice, I420, 90);
-        s.stamp(a, T);
-        s.stamp(b, T + 1000);
+        s.stamp(a, T, true);
+        s.stamp(b, T + 1000, true);
         assertTrue("next second draws different digits", !Arrays.equals(a, b));
         // Padding rows 1080..1087 of the luma plane are left alone.
         for (int y = h; y < slice; y++) {
             for (int x = 0; x < w; x++) assertEquals((byte) 100, a[y * stride + x]);
         }
         byte[] c = frame(stride, slice);
-        s.stamp(c, T + 999);
+        s.stamp(c, T + 999, true);
         byte[] d = frame(stride, slice);
-        s.stamp(d, T);
+        s.stamp(d, T, true);
         assertTrue("same second, same picture", Arrays.equals(c, d));
     }
 
@@ -132,7 +147,7 @@ public class TimeStamperTest {
     public void smallFramesStillFit() {
         byte[] f = frame(320, 240);
         TimeStamper s = new TimeStamper(320, 240, 320, 240, NV12, 90);
-        s.stamp(f, T);
+        s.stamp(f, T, true);
         assertTrue(s.boxWidth() <= 240);
     }
 
@@ -143,7 +158,7 @@ public class TimeStamperTest {
         byte[] f = frame(w, h);
         TimeStamper s = new TimeStamper(w, h, w, h, NV12, 0);
         long start = System.nanoTime();
-        for (int i = 0; i < 1000; i++) s.stamp(f, T + i * 100L);
+        for (int i = 0; i < 1000; i++) s.stamp(f, T + i * 100L, true);
         long perFrameUs = (System.nanoTime() - start) / 1000 / 1000;
         // Generous bound for slow CI machines; typically a few microseconds.
         assertTrue("per frame " + perFrameUs + " us", perFrameUs < 2000);

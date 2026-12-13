@@ -105,4 +105,21 @@ t('formatting', () => {
   assert.strictEqual(T.fmtDur(-1), '長さ不明');
   assert.strictEqual(T.fmtBytes(18000000), '18.0 MB');
 });
+t('times are Japan time whatever the zone of the viewing device', () => {
+  const x = Date.UTC(2026, 8, 28, 18, 12, 45); // 2026/09/29 03:12:45 in Japan
+  assert.strictEqual(T.fmtClock(x, true), '03:12:45');
+  assert.strictEqual(T.fmtFull(x), '2026/09/29（火） 03:12:45');
+  assert.strictEqual(T.fmtDay(x), '9/29');
+  assert.strictEqual(T.toInput(x), '2026-09-29T03:12:45');
+  assert.strictEqual(T.fromInput('2026-09-29T03:12:45'), x);
+  assert.strictEqual(T.fromInput('2026-09-29T03:12'), x - 45000);
+  assert.ok(isNaN(T.fromInput('')));
+});
+t('axis ticks fall on the Japan clock', () => {
+  const midnight = Date.UTC(2026, 8, 28, 15); // 9/29 00:00 in Japan
+  assert.ok(T.isMidnight(midnight));
+  assert.ok(!T.isMidnight(midnight + 3600000));
+  assert.deepStrictEqual(T.ticks(midnight - 1000, midnight + 86400000, 86400000), [midnight]);
+  assert.deepStrictEqual(T.ticks(midnight, midnight + 43200000, 21600000), [midnight, midnight + 21600000]);
+});
 console.log(n + ' tests passed');

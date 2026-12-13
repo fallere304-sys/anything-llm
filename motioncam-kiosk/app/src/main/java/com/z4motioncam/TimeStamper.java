@@ -7,7 +7,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Burns "yyyy/MM/dd HH:mm:ss" into the bottom-left corner of frames bound for the encoder: white
+ * Burns "yyyy/MM/dd HH:mm:ss" (Japan time; followed by "?" while unconfirmed by a server) into the bottom-left corner of frames bound for the encoder: white
  * text on a black box, written straight into the NV12 / I420 buffer after the NV21 conversion.
  *
  * <p>Cheap on purpose: the box is a few thousand pixels (about 1 % of a 640x480 frame), the text
@@ -25,7 +25,7 @@ final class TimeStamper {
     private static final byte NEUTRAL_UV = (byte) 128;
 
     /** 5x7 glyphs, one row per int (bit 4 = leftmost column). */
-    private static final String GLYPH_CHARS = "0123456789/: ";
+    private static final String GLYPH_CHARS = "0123456789/: ?";
     private static final int[][] GLYPHS = {
             {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}, // 0
             {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}, // 1
@@ -40,6 +40,7 @@ final class TimeStamper {
             {0x01, 0x01, 0x02, 0x04, 0x08, 0x10, 0x10}, // /
             {0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00}, // :
             {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, // space
+            {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}, // ?
     };
 
     private final int scale;
@@ -53,6 +54,7 @@ final class TimeStamper {
     private final byte[] pixels;
     private final SimpleDateFormat format = new SimpleDateFormat(PATTERN, Locale.US);
     private long shownSecond = Long.MIN_VALUE;
+    private boolean shownSure;
 
     /**
      * @param width      frame width as stored (sensor orientation)
@@ -68,7 +70,7 @@ final class TimeStamper {
         int dispH = swap ? width : height;
         scale = Math.max(1, Math.min(dispW, dispH) / 240);
         pad = 2 * scale;
-        int chars = PATTERN.length();
+        int chars = PATTERN.length() + 1; // room for the "?"
         boxW = Math.min(dispW, chars * 6 * scale - scale + 2 * pad);
         boxH = Math.min(dispH, 7 * scale + 2 * pad);
         int left = Math.min(2 * scale, dispW - boxW);
@@ -107,13 +109,15 @@ final class TimeStamper {
         }
     }
 
-    /** Draws the time {@code wallMs} (Japan time) into {@code yuv}. */
-    void stamp(byte[] yuv, long wallMs) {
+    /** Draws the time {@code wallMs} (Japan time) into {@code yuv}; {@code sure}: a server confirmed it. */
+    void stamp(byte[] yuv, long wallMs, boolean sure) {
         long second = wallMs / 1000L; // Math.floorDiv needs API 24; the clock is never negative here
-        if (second != shownSecond) {
+        if (second != shownSecond || sure != shownSure) {
             shownSecond = second;
+            shownSure = sure;
             format.setTimeZone(ServerClock.JST);
-            render(format.format(new Date(second * 1000L)));
+            String text = format.format(new Date(second * 1000L));
+            render(sure ? text : text + "?");
         }
         for (int i = 0; i < lumaIndex.length; i++) yuv[lumaIndex[i]] = pixels[i];
         for (int c : chromaIndex) yuv[c] = NEUTRAL_UV;

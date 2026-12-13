@@ -14,15 +14,14 @@ import java.net.Socket;
 import java.net.SocketException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -471,9 +470,7 @@ final class HttpServer {
                     "選択したファイルの合計が大きすぎます（3.9GBまで）\n".getBytes(UTF8), false);
             return;
         }
-        SimpleDateFormat zipTime = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
-        zipTime.setTimeZone(ServerClock.JST);
-        String zipName = "z4motioncam_" + zipTime.format(new Date(ServerClock.APP.now())) + ".zip";
+        String zipName = "z4motioncam_" + ServerClock.format("yyyyMMdd_HHmmss", ServerClock.APP.now()) + ".zip";
         out.write(("HTTP/1.0 200 OK\r\nContent-Type: application/zip\r\n"
                 + "Content-Disposition: attachment; filename=\"" + zipName + "\"\r\n"
                 + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n").getBytes(UTF8));
@@ -489,7 +486,7 @@ final class HttpServer {
             }
             try {
                 ZipEntry e = new ZipEntry(f.getName());
-                e.setTime(f.lastModified());
+                e.setTime(ServerClock.zipEntryTime(f.lastModified(), TimeZone.getDefault()));
                 zip.putNextEntry(e);
                 int n;
                 while ((n = in.read(buf)) > 0) zip.write(buf, 0, n);

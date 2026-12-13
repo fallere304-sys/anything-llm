@@ -114,7 +114,7 @@ final class VideoRecorder {
     /**
      * Queues one frame; drops it silently when the encoder has no free input buffer.
      *
-     * @param wallMs capture time on the device clock, burned into the picture when enabled
+     * @param wallMs capture time (server time), burned into the picture when enabled
      */
     void encode(byte[] nv21, long ptsUs, long wallMs) {
         if (codec == null) return;
@@ -127,7 +127,7 @@ final class VideoRecorder {
                 codec.queueInputBuffer(idx, 0, 0, ptsUs, 0);
             } else {
                 convert(nv21, converted, width, height, stride, sliceHeight, colorFormat);
-                if (stamper != null) stamper.stamp(converted, wallMs);
+                if (stamper != null) stamper.stamp(converted, wallMs, ServerClock.APP.synced());
                 in.clear();
                 in.put(converted, 0, size);
                 codec.queueInputBuffer(idx, 0, size, ptsUs, 0);

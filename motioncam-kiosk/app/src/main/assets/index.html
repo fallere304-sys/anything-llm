@@ -137,6 +137,7 @@
     <button type="button" id="bulkDel" class="danger" disabled>一括削除</button>
     <div id="selInfo" class="meta"></div>
   </div>
+  <div id="clockState" class="meta" role="status"></div>
   <div id="notice" class="meta" role="status"></div>
   <video id="player" controls playsinline></video>
   <ul id="list"><li class="meta">読み込み中…</li></ul>
@@ -144,7 +145,7 @@
   <h2>稼働記録</h2>
   <div class="panel">
     <div id="upNow"></div>
-    <p class="meta">1分ごとに「動作中」を記録しています。突然電源が切れた場合も、最後の記録時刻（1分以内の誤差）を終了時刻として残します。</p>
+    <p class="meta">1分ごとに「動作中」を記録しています。突然電源が切れた場合も、最後の記録時刻（1分以内の誤差）を終了時刻として残します。時刻は日本時間です。</p>
     <div id="sessions"></div>
     <details id="eventsBox">
       <summary>出来事（画面が消えた・背面に回った・カメラの再接続など）</summary>
@@ -599,9 +600,10 @@
   // ---- uptime log ----
   var BAD_END = { '突然の電源断（シャットダウン通知なし）': true, 'アプリだけが強制終了（端末は動作継続）': true };
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  // Japan time on every phone, whatever its own time zone: shift by 9 hours and read the UTC fields.
   function fmtTime(ms) {
-    var d = new Date(ms);
-    return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    var d = new Date(ms + 9 * 3600000);
+    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes());
   }
   function fmtDur(min) { return Math.floor(min / 60) + '時間' + pad2(min % 60) + '分'; }
   function fmtSnap(x) {
@@ -943,6 +945,16 @@
     if (window.confirm((silentUpdate ? 'このまま更新を導入します（端末の操作は要りません）。' : '端末の画面にアプリの導入確認を出します。') + '\n導入中は監視が止まります。続けますか？')) updAct('install');
   });
 
+  // Can the recording times be trusted? (The time comes from a time server, not from the device's clock.)
+  function showClock(t) {
+    if (!t) return;
+    var e = $('clockState');
+    e.textContent = t.synced
+      ? '時刻は日本時間です。サーバー時刻に合わせ済み（最後の確認 ' + fmtTime(t.at) + '）'
+      : '⚠ 時刻が未確認です。端末の時計をもとにしているため、ずれている可能性があります。この間の録画は、映像の時刻の後ろに「?」が付きます。';
+    e.className = 'meta' + (t.synced ? '' : ' err');
+  }
+
   var lastState = '';
   function loadStatus() {
     getJson('/api/status', function (err, s) {
@@ -952,11 +964,12 @@
       if (s.mode) {
         txt += '  ［' + (s.mode === 'person' ? '人を認識' + (s.person && s.state !== 'paused' && s.state !== 'stopped' && s.state !== 'cooling' ? (s.person.present ? '・人あり' : '・人なし') : '') + (s.person && s.person.bodyModel === 'none' ? '・体のモデルなし' : (s.person && s.person.bodyModel === 'failed' ? '・体のモデル不可' : '')) : '動体検知') + '］';
       }
-      if (s.lastMotion) txt += '  最終検知 ' + new Date(s.lastMotion).toLocaleTimeString();
+      if (s.lastMotion) txt += '  最終検知 ' + fmtTime(s.lastMotion);
       if (s.error) txt += '  ⚠ ' + s.error;
       // Display only: the kiosk can be switched only on the device itself (PIN), never from here.
       if (s.kiosk) txt += '  キオスク: ' + (s.kiosk === 'on' ? '有効' : s.kiosk === 'released' ? '一時解除中' : '無効');
       stateEl.textContent = txt;
+      showClock(s.time);
       stateEl.className = s.state === 'recording' ? 'rec' : (s.state === 'paused' ? 'off' : '');
       if (typeof s.monitoring === 'boolean') showMonitoring(s.monitoring);
       if (s.rotation !== rotation) {

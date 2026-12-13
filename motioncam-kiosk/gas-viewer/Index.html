@@ -89,7 +89,7 @@
     </div>
     <p class="meta">ライブ映像は Google 経由で約1秒ごとに更新される静止画です。通信回数を節約するため、3分で自動停止します。</p>
 
-    <h2 id="recHead">録画 <button type="button" class="secondary" id="reload">更新</button></h2>
+    <h2 id="recHead">録画 <span class="meta">（時刻は日本時間）</span> <button type="button" class="secondary" id="reload">更新</button></h2>
     <div class="toolbar">
       <label class="cb all"><input type="checkbox" id="selAll"><span class="box"></span>すべて選択</label>
       <button type="button" id="bulkSave" disabled>一括保存</button>
@@ -130,6 +130,11 @@
   }
   function show(e, on) { e.classList.toggle('hidden', !on); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  // 時刻はスマホの設定に関係なく日本時間で表示する（9時間ずらして UTC の値を読む）。
+  function fmtClock(ms) {
+    var d = new Date(ms + 9 * 3600000);
+    return (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + pad2(d.getUTCHours()) + ':' + pad2(d.getUTCMinutes()) + ':' + pad2(d.getUTCSeconds());
+  }
   function fmtSize(b) { return b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : (b / 1e6).toFixed(1) + ' MB'; }
   function fmtName(n) {
     var m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(n);
@@ -212,7 +217,8 @@
       if (err) { st.textContent = err.message; st.className = 'err'; show(monToggle, false); return; }
       var txt = (STATE[s.state] || s.state) + '  電池 ' + (s.battery >= 0 ? s.battery + '%・' : '') + s.tempC.toFixed(1) + '℃'
         + (s.power ? '（' + s.power + '）' : '') + '  空き ' + (s.freeBytes / 1e9).toFixed(1) + ' GB';
-      if (s.lastMotion) txt += '  最終検知 ' + new Date(s.lastMotion).toLocaleTimeString();
+      if (s.lastMotion) txt += '  最終検知 ' + fmtClock(s.lastMotion);
+      if (s.time && !s.time.synced) txt += '  ⚠ 時刻未確認（録画の時刻がずれている可能性）';
       st.textContent = txt;
       st.className = s.state === 'recording' ? 'rec' : (s.state === 'paused' ? 'off' : '');
       monitoring = s.monitoring !== false;
@@ -266,7 +272,7 @@
         live.src = dataUrl;
         show($('liveMsg'), false);
         frames++;
-        $('liveInfo').textContent = new Date().toLocaleTimeString() + ' 更新（' + frames + 'コマ）';
+        $('liveInfo').textContent = fmtClock(Date.now()) + ' 更新（' + frames + 'コマ）';
       } else {
         live.removeAttribute('src');
         show($('liveMsg'), true);

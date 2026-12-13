@@ -157,8 +157,9 @@
       p.screen = h('div', { class: 'screen' }, p.v[0], p.v[1], p.img, p.overlay, p.src);
       p.name = h('span', { class: 'name' });
       p.badge = h('span', { class: 'badge' }); p.conn = h('span', { class: 'badge' }); p.extra = h('span', { class: 'dim' });
+      p.time = h('span', { class: 'badge off', text: '時刻未確認（ずれている可能性）', hidden: true });
       p.mon = h('button', { class: 'btn mini', onclick: () => toggleMonitoring(p) });
-      p.box = h('div', { class: 'cam', 'data-cam': c.id }, h('div', { class: 'camhead' }, h('div', { class: 'line' }, p.name, p.badge, p.mon), h('div', { class: 'line' }, p.conn, p.extra)), p.screen);
+      p.box = h('div', { class: 'cam', 'data-cam': c.id }, h('div', { class: 'camhead' }, h('div', { class: 'line' }, p.name, p.badge, p.mon), h('div', { class: 'line' }, p.conn, p.time, p.extra)), p.screen);
       new ResizeObserver(() => fitRotated(p)).observe(p.screen);
       box.append(p.box); S.players.set(c.id, p);
     });
@@ -188,6 +189,7 @@
       if (st.battery != null) ex.push('電池 ' + st.battery + '%');
       if (st.tempC != null) ex.push(st.tempC + '℃');
       p.extra.textContent = ex.join(' ');
+      p.time.hidden = !(st.time && st.time.synced === false); // absent: a camera or viewer that does not report it
       p.mon.textContent = mon ? '監視をオフ' : '監視をオン'; p.mon.disabled = c.conn !== 'ok';
       p.rotation = Number(st.rotation) || 0; p.camName = c.name; p.camConn = c.conn; p.liveOk = c.liveConnected; p.lastOk = c.lastOk;
       fitRotated(p);
@@ -408,14 +410,14 @@
     // rows
     S.cams.forEach((c, i) => { ctx.fillStyle = i % 2 ? '#1b1b1d' : '#202023'; ctx.fillRect(0, AXIS_H + i * ROW_H, g.W, ROW_H); });
     // axis and grid
-    const step = T.tickStep(S.view.span, g.plotW), tz = -new Date(a).getTimezoneOffset() * 60000;
+    const step = T.tickStep(S.view.span, g.plotW);
     ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-    for (let t = Math.ceil((a + tz) / step) * step - tz; t < b; t += step) {
+    for (const t of T.ticks(a, b, step)) {
       const x = xOf(g, t); if (x < g.gut - 1) continue;
-      const d = new Date(t), midnight = d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0;
+      const midnight = T.isMidnight(t);
       ctx.strokeStyle = midnight ? '#5a5a66' : '#2c2c32'; ctx.beginPath(); ctx.moveTo(x + .5, AXIS_H - 6); ctx.lineTo(x + .5, g.H); ctx.stroke();
       ctx.fillStyle = midnight ? '#ffd27a' : '#9a9aa2';
-      const label = step >= 86400000 || midnight ? (d.getMonth() + 1) + '/' + d.getDate() : T.fmtClock(t, step < 60000);
+      const label = step >= 86400000 || midnight ? T.fmtDay(t) : T.fmtClock(t, step < 60000);
       ctx.fillText(label, x, AXIS_H / 2 - 1);
     }
     // bars
@@ -542,7 +544,7 @@
   $('btnPageR').onclick = () => { S.followLive = false; S.view.start += S.view.span * 0.6; S.needDraw = true; loadTimeline(); };
   $('btnJump').onclick = () => {
     const v = $('jump').value; if (!v) return;
-    const t = new Date(v).getTime(); if (isNaN(t)) return;
+    const t = T.fromInput(v); if (isNaN(t)) return;
     S.followLive = false; setT(Math.min(t, now()), { notLive: true }); S.playing = true; S.view.start = t - S.view.span / 2; loadTimeline(true);
   };
   $('btnSelect').onclick = () => { S.selectMode = !S.selectMode; if (!S.selectMode) S.sel = null; cv.style.cursor = S.selectMode ? 'col-resize' : 'crosshair'; S.needDraw = true; updateButtons(); };
@@ -626,7 +628,7 @@
   function openBulk() {
     const d = $('dlgBulk'); d.textContent = '';
     const a = S.sel ? S.sel.a : now() - 24 * 3600000, b = S.sel ? S.sel.b : now();
-    const from = h('input', { type: 'datetime-local', step: 1, value: T.toLocalInput(a) }), to = h('input', { type: 'datetime-local', step: 1, value: T.toLocalInput(b) });
+    const from = h('input', { type: 'datetime-local', step: 1, value: T.toInput(a) }), to = h('input', { type: 'datetime-local', step: 1, value: T.toInput(b) });
     const camBoxes = S.cams.map((c) => { const i = h('input', { type: 'checkbox', value: c.id }); i.checked = true; return [i, h('label', { class: 'check' }, i, c.name)]; });
     const noPc = S.info && S.info.archive && S.info.archive.supported === false;
     const scopeOpts = noPc ? [['camera', 'カメラ上の録画']] : [['camera', 'カメラ上の録画'], ['pc', 'パソコンに保存した録画'], ['both', '両方']];
@@ -636,7 +638,7 @@
     const btnPrev = h('button', { class: 'btn primary', type: 'button', text: '対象を確認' });
     let token = null, req = null;
     const reset = () => { token = null; out.textContent = ''; ok.checked = false; btnDel.disabled = true; err.textContent = ''; };
-    const getReq = () => ({ from: new Date(from.value).getTime(), to: new Date(to.value).getTime(), cams: camBoxes.filter(([i]) => i.checked).map(([i]) => i.value), scope: radios.find(([r]) => r.checked)[0].value });
+    const getReq = () => ({ from: T.fromInput(from.value), to: T.fromInput(to.value), cams: camBoxes.filter(([i]) => i.checked).map(([i]) => i.value), scope: radios.find(([r]) => r.checked)[0].value });
     [from, to, ...camBoxes.map((x) => x[0]), ...radios.map((x) => x[0])].forEach((el) => el.addEventListener('change', reset));
     ok.addEventListener('change', () => { btnDel.disabled = !(ok.checked && token); });
     btnPrev.onclick = async () => {
@@ -663,7 +665,7 @@
       S.paused = false;
     };
     d.append(h('h2', { text: '録画の一括削除' }), h('p', { class: 'note', text: '一覧の画面はありません。期間とカメラを選んで、対象を確認してから削除します。タイムラインの「範囲を選ぶ」で選んだ範囲が、ここに入ります。' }),
-      h('label', { text: '期間' }), h('div', { class: 'row' }, from, '～', to), h('label', { text: 'カメラ' }), h('div', {}, ...camBoxes.map((x) => x[1])),
+      h('label', { text: '期間（日本時間）' }), h('div', { class: 'row' }, from, '～', to), h('label', { text: 'カメラ' }), h('div', {}, ...camBoxes.map((x) => x[1])),
       h('label', { text: '削除する場所' }), h('div', {}, ...radios.map((x) => x[1])), out, err,
       h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'button', text: '閉じる', onclick: () => d.close() }), btnPrev, btnDel));
     d.showModal();

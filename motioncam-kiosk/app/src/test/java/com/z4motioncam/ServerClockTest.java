@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.util.TimeZone;
 
 import org.junit.Test;
 
@@ -47,6 +48,48 @@ public class ServerClockTest {
         f.elapsed += 2_000;
         f.wall += 999_999_999L;
         assertEquals(SERVER + 2_000, c.now());
+    }
+
+    @Test
+    public void statusTellsWhetherAServerConfirmedTheTime() {
+        Fake f = new Fake();
+        ServerClock c = new ServerClock(f);
+        c.restore(5_000);
+        assertEquals("{\"synced\":false,\"at\":0}", c.statusJson()); // a kept difference is not a confirmation
+        assertTrue(c.statusLine().contains("未確認"));
+        c.set(SERVER, f.elapsed);
+        assertEquals("{\"synced\":true,\"at\":" + SERVER + "}", c.statusJson());
+        assertFalse(c.statusLine().contains("未確認"));
+    }
+
+    @Test
+    public void retriesBackOffUpToAnHourAndAnAnswerWaitsSixHours() {
+        assertEquals(6 * 3600_000L, ServerClock.nextSyncDelayMs(0));
+        assertEquals(60_000L, ServerClock.nextSyncDelayMs(1));
+        assertEquals(120_000L, ServerClock.nextSyncDelayMs(2));
+        assertEquals(3600_000L, ServerClock.nextSyncDelayMs(7));
+        assertEquals(3600_000L, ServerClock.nextSyncDelayMs(10_000));
+    }
+
+    @Test
+    public void writesJapanTimeWhateverTheDeviceZoneIs() {
+        TimeZone saved = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+        try {
+            // 2026-09-28 18:12:45 UTC
+            assertEquals("2026/09/29 03:12:45", ServerClock.format("yyyy/MM/dd HH:mm:ss", 1790619165000L));
+        } finally {
+            TimeZone.setDefault(saved);
+        }
+    }
+
+    @Test
+    public void zipEntriesReadAsJapanTimeInAnyDeviceZone() {
+        long t = 1790619165000L;
+        TimeZone ny = TimeZone.getTimeZone("America/New_York");
+        long given = ServerClock.zipEntryTime(t, ny);
+        assertEquals(t + ServerClock.JST.getOffset(t), given + ny.getOffset(t));
+        assertEquals(t, ServerClock.zipEntryTime(t, ServerClock.JST));
     }
 
     @Test

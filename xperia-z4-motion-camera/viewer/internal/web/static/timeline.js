@@ -132,8 +132,20 @@
 
   function p2(n) { return (n < 10 ? '0' : '') + n; }
   var DOW = ['日', '月', '火', '水', '木', '金', '土'];
-  function fmtClock(t, sec) { var d = new Date(t); return p2(d.getHours()) + ':' + p2(d.getMinutes()) + (sec ? ':' + p2(d.getSeconds()) : ''); }
-  function fmtDate(t) { var d = new Date(t); return d.getFullYear() + '/' + p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + '（' + DOW[d.getDay()] + '）'; }
+  // Every time on the screen is Japan time (UTC+9, no daylight saving), whatever zone the viewing device is set
+  // to: shift by 9 hours and read the UTC fields.
+  var JST_MS = 9 * 3600000;
+  function jst(t) { return new Date(t + JST_MS); }
+  function fmtClock(t, sec) { var d = jst(t); return p2(d.getUTCHours()) + ':' + p2(d.getUTCMinutes()) + (sec ? ':' + p2(d.getUTCSeconds()) : ''); }
+  function fmtDate(t) { var d = jst(t); return d.getUTCFullYear() + '/' + p2(d.getUTCMonth() + 1) + '/' + p2(d.getUTCDate()) + '（' + DOW[d.getUTCDay()] + '）'; }
+  function isMidnight(t) { return (t + JST_MS) % 86400000 === 0; }
+  function fmtDay(t) { var d = jst(t); return (d.getUTCMonth() + 1) + '/' + d.getUTCDate(); }
+  // Times (ms) of the axis ticks in [a, b): whole multiples of `step` counted on the Japan clock.
+  function ticks(a, b, step) {
+    var out = [];
+    for (var t = Math.ceil((a + JST_MS) / step) * step - JST_MS; t < b; t += step) out.push(t);
+    return out;
+  }
   function fmtFull(t) { return fmtDate(t) + ' ' + fmtClock(t, true); }
   function fmtDur(ms) {
     if (ms < 0) return '長さ不明';
@@ -146,10 +158,15 @@
     if (n >= 1e3) return Math.round(n / 1e3) + ' kB';
     return n + ' B';
   }
-  // value for <input type="datetime-local"> in local time
-  function toLocalInput(t) { var d = new Date(t); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()) + 'T' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()); }
+  // value for <input type="datetime-local">, read and written as Japan time
+  function toInput(t) { var d = jst(t); return d.getUTCFullYear() + '-' + p2(d.getUTCMonth() + 1) + '-' + p2(d.getUTCDate()) + 'T' + fmtClock(t, true); }
+  function fromInput(v) {
+    var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d))?/.exec(v || '');
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)) - JST_MS : NaN;
+  }
 
   return { UNKNOWN_MS: UNKNOWN_MS, FLAG_CAM: FLAG_CAM, FLAG_PC: FLAG_PC, FLAG_REC: FLAG_REC, effDur: effDur, endOf: endOf, covering: covering, gapInfo: gapInfo, backTarget: backTarget, nextAfter: nextAfter,
     following: following, visible: visible, segments: segments, offsetSec: offsetSec, syncAction: syncAction, RATES: RATES, normRate: normRate, nextRate: nextRate, preloadLead: preloadLead, tickStep: tickStep,
-    fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes, toLocalInput: toLocalInput };
+    fmtClock: fmtClock, fmtDate: fmtDate, fmtFull: fmtFull, fmtDur: fmtDur, fmtBytes: fmtBytes,
+    isMidnight: isMidnight, fmtDay: fmtDay, ticks: ticks, toInput: toInput, fromInput: fromInput };
 }));

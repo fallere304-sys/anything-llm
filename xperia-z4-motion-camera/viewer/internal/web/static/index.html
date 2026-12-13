@@ -26,7 +26,7 @@
       <button id="btnFwd" class="btn" title="右キー（Shift で 1 分）">+10秒</button>
       <button id="btnLive" class="btn live" title="いまの映像に戻る（Lキー）">● ライブ</button>
     </div>
-    <div id="clock" aria-live="off"><span id="clockDate"></span> <b id="clockTime"></b> <span id="modeBadge" class="badge"></span></div>
+    <div id="clock" aria-live="off"><span id="clockDate"></span> <b id="clockTime"></b> <span class="dim">日本時間</span> <span id="modeBadge" class="badge"></span></div>
     <div class="group" id="speedBtns" title="再生速度（[ ] キーでも変えられます。ライブは等倍です）">
       <span class="dim">速度</span>
       <button class="btn speed" data-rate="1">1倍</button>
@@ -45,7 +45,7 @@
     <div class="group">
       <button id="btnPageL" class="btn" title="表示範囲を左へ">◀</button>
       <button id="btnPageR" class="btn" title="表示範囲を右へ">▶</button>
-      <input id="jump" type="datetime-local" aria-label="日時を指定して移動">
+      <input id="jump" type="datetime-local" aria-label="日時（日本時間）を指定して移動" title="日本時間で指定します">
       <button id="btnJump" class="btn">移動</button>
       <button id="btnSelect" class="btn" title="タイムラインをドラッグして範囲を選びます">範囲を選ぶ</button>
     </div>

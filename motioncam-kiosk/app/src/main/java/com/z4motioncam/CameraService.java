@@ -28,8 +28,6 @@ import android.util.Log;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
-import java.text.SimpleDateFormat;
-import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -72,30 +70,47 @@ public class CameraService extends Service implements HttpServer.Backend {
     private boolean wasVisible = true;
     private final DrainWatch drainWatch = new DrainWatch();
     private final Alerts alerts = new Alerts();
-    private static final long TIME_SYNC_MS = 6 * 60 * 60_000L;
-    private static final long TIME_RETRY_MS = 5 * 60_000L;
+    private static final String PREF_TIME_DELTA = "server_time_delta";
+    private boolean timeSyncing;
+    private int timeFailures;
+    /** Asks the time server; the answer (or the failure) decides when to ask next. Main thread. */
     private final Runnable timeSync = new Runnable() {
         @Override
         public void run() {
             main.removeCallbacks(this);
-            main.postDelayed(this, ServerClock.APP.synced() ? TIME_SYNC_MS : TIME_RETRY_MS);
+            if (timeSyncing || destroyed) return;
+            timeSyncing = true;
             new Thread("time-sync") {
                 @Override
                 public void run() {
-                    syncTime();
+                    final boolean ok = syncTime();
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            timeSyncing = false;
+                            timeFailures = ok ? 0 : timeFailures + 1;
+                            if (!destroyed) main.postDelayed(timeSync, ServerClock.nextSyncDelayMs(timeFailures));
+                        }
+                    });
                 }
             }.start();
         }
     };
 
     /** Learns the server's time and keeps the difference for the next start. */
-    private void syncTime() {
+    private boolean syncTime() {
         boolean first = !ServerClock.APP.synced();
-        if (!ServerClock.APP.sync(ServerClock.SERVERS, 123, 5_000)) return;
-        long delta = ServerClock.APP.deltaMs();
-        PreferenceManager.getDefaultSharedPreferences(this).edit().putLong("server_time_delta", delta).apply();
+        if (!ServerClock.APP.sync(ServerClock.SERVERS, 123, 5_000)) return false;
+        saveTimeDelta();
         UptimeLog u = uptime;
-        if (first && u != null) u.event("サーバー時刻に合わせました（端末の時計との差 " + delta / 1000 + " 秒）");
+        if (first && u != null) {
+            u.event("サーバー時刻に合わせました（端末の時計との差 " + ServerClock.APP.deltaMs() / 1000 + " 秒）");
+        }
+        return true;
+    }
+
+    private void saveTimeDelta() {
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putLong(PREF_TIME_DELTA, ServerClock.APP.deltaMs()).apply();
     }
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
@@ -249,6 +264,8 @@ public class CameraService extends Service implements HttpServer.Backend {
             } else {
                 long jump = clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
                 if (jump != 0) uptime.event(ClockWatch.describe(jump));
+                // The kept difference must follow the device clock, or a restart without network is off.
+                if (ServerClock.APP.synced()) saveTimeDelta();
             }
             applyPolicy();
         }
@@ -438,10 +455,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         settingsApi = new SettingsApi(this);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         monitoring = prefs.getBoolean(PREF_MONITORING, true);
+        ServerClock.APP.restore(prefs.getLong(PREF_TIME_DELTA, 0));
         uptime = new UptimeLog(new File(getFilesDir(), "uptime"), new UptimeLog.Clock() {
             @Override
             public long wallMs() {
-                return System.currentTimeMillis();
+                return ServerClock.APP.now(); // the journal is compared with recording times
             }
 
             @Override
@@ -471,7 +489,6 @@ public class CameraService extends Service implements HttpServer.Backend {
         uptime.begin(snapshot());
         registerReceiver(shutdownReceiver, new IntentFilter(Intent.ACTION_SHUTDOWN));
         registerReceiver(installReceiver, new IntentFilter(SilentInstall.ACTION));
-        ServerClock.APP.restore(PreferenceManager.getDefaultSharedPreferences(this).getLong("server_time_delta", 0));
         main.post(timeSync);
         applyPolicy();
         main.postDelayed(heartbeat, UptimeLog.BEAT_MS);
@@ -509,6 +526,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         main.removeCallbacks(heartbeat);
         main.removeCallbacks(frontCheck);
         main.removeCallbacks(policyTick);
+        main.removeCallbacks(timeSync);
         if (updates != null) updates.shutdown();
         try {
             unregisterReceiver(clockReceiver);
@@ -786,7 +804,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (!Notifier.validUrl(url) || secret.isEmpty() || !alerts.allow(kind, SystemClock.elapsedRealtime())) return;
         final String title = Build.MODEL + ": " + subject;
         final String body = text + "\n\n端末: " + Build.MODEL + "\n時刻: "
-                + new SimpleDateFormat("M/d HH:mm", Locale.US).format(new Date())
+                + ServerClock.format("M/d HH:mm", ServerClock.APP.now()) + "（日本時間）"
                 + "\n電池: " + batteryPct + "% " + powerState;
         if (ddnsTls == null) ddnsTls = loadDdnsTls(); // extra root certificates for Android 5
         final SSLSocketFactory tls = ddnsTls;
@@ -915,8 +933,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         sb.append('\n');
         long m = uptime.minutes();
         sb.append(String.format(Locale.US, "稼働 %d時間%02d分（%s から）", m / 60, m % 60,
-                new SimpleDateFormat("M/d HH:mm", Locale.US).format(new Date(uptime.startWallMs()))));
-        sb.append('\n');
+                ServerClock.format("M/d HH:mm", uptime.startWallMs())));
+        sb.append('\n').append(ServerClock.APP.statusLine()).append('\n');
         sb.append(String.format(Locale.US, "空き %.1f GB / 録画 %d 件", store.usableBytes() / 1e9, store.list().size()));
         if (p != null && p.storageFull()) sb.append("\n空き容量不足");
         if (p != null && p.error() != null) sb.append('\n').append(p.error());
@@ -986,6 +1004,7 @@ public class CameraService extends Service implements HttpServer.Backend {
                 .append(QuietHours.format(c.quietEndMin)).append("\",\"keepPct\":").append(c.quietKeepPct)
                 .append(",\"paused\":").append(policy.quietPaused()).append("}}");
         sb.append(",\"update\":").append(updates == null ? "null" : updates.json());
+        sb.append(",\"time\":").append(ServerClock.APP.statusJson());
         return sb.toString();
     }
 

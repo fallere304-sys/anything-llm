@@ -48,7 +48,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		if !cs.lastOK.IsZero() {
 			o.LastOK = cs.lastOK.UnixMilli()
 		}
-		o.Status = pick(cs.status, "state", "battery", "tempC", "monitoring", "rotation", "mode")
+		o.Status = pick(cs.status, "state", "battery", "tempC", "monitoring", "rotation", "mode", "time")
 		cs.mu.Unlock()
 		o.Viewers, o.Live, _, _ = cs.hub.Info()
 		cams = append(cams, o)
