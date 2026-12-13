@@ -41,6 +41,11 @@ public class App extends Application {
         long now = System.currentTimeMillis();
         long delay = restartDelayMs(p.getLong(K_LAST, 0), now);
         p.edit().putLong(K_LAST, now).commit();
+        startAgain(c, delay);
+    }
+
+    /** Has the system start the service (and, without the kiosk, the status screen) again shortly. */
+    static void startAgain(Context c, long delay) {
         AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         long at = SystemClock.elapsedRealtime() + delay;

@@ -1,10 +1,12 @@
 package com.z4motioncam;
 
 import android.app.AlarmManager;
+import android.app.admin.DevicePolicyManager;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -271,6 +273,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void run() {
             main.postDelayed(this, POLICY_TICK_MS);
+            restartIfDue();
             long jump = clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
             if (jump != 0) uptime.event(ClockWatch.describe(jump));
             applyPolicy();
@@ -524,7 +527,46 @@ public class CameraService extends Service implements HttpServer.Backend {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_RELOAD.equals(intent.getAction())) reloadSettings();
+        else restartIfDue(); // the 5 minute alarm also gets here when nothing keeps the CPU awake
         return START_STICKY;
+    }
+
+    private final long createdAtMs = SystemClock.elapsedRealtime();
+
+    /**
+     * The daily restart at 05:00 Japan time: the phone itself where the system lets a device owner do
+     * that (Android 7+), otherwise the app's process. The recording in progress is closed first.
+     */
+    private void restartIfDue() {
+        if (uptime == null || destroyed || SystemClock.elapsedRealtime() < updatingUntilMs) return;
+        SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        long now = ServerClock.APP.now();
+        if (!DailyRestart.due(now, p.getString("daily_restart_day", ""), SystemClock.elapsedRealtime() - createdAtMs)) {
+            return;
+        }
+        // Written before anything else, or the fresh start would restart again.
+        if (!p.edit().putString("daily_restart_day", DailyRestart.day(now)).commit()) return;
+        uptime.event("毎日05:00の自動再起動を行います");
+        uptime.end(UptimeLog.END_DAILY, snapshot());
+        saveTime();
+        destroyed = true; // nothing may start the camera again
+        stopPipelineNow();
+        if (rebootDevice()) return;
+        App.startAgain(this, 3_000L);
+        android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    private boolean rebootDevice() {
+        if (Build.VERSION.SDK_INT < 24 || !Kiosk.isDeviceOwner(this)) return false;
+        try {
+            // Added in API 24; called this way because the build's SDK is older.
+            DevicePolicyManager.class.getMethod("reboot", ComponentName.class)
+                    .invoke(getSystemService(DEVICE_POLICY_SERVICE), new ComponentName(this, AdminReceiver.class));
+            return true;
+        } catch (Exception e) { // refused (for example during a call): restart the app instead
+            Log.w(TAG, "reboot refused", e);
+            return false;
+        }
     }
 
     /** Applies settings changed on the phone or from a browser (no-op when nothing changed). */

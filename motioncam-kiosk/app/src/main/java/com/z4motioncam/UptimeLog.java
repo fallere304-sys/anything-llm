@@ -29,6 +29,8 @@ final class UptimeLog {
     static final String END_POWER_LOSS = "突然の電源断（シャットダウン通知なし）";
     static final String END_APP_KILLED = "アプリだけが強制終了（端末は動作継続）";
 
+    static final String END_DAILY = "毎日05:00の自動再起動";
+
     static final long BEAT_MS = 60_000L;
     private static final int SAMPLE_EVERY_BEATS = 5;
     private static final int MAX_SAMPLES = 7 * 24 * 12;
