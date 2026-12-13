@@ -34,6 +34,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.SSLSocketFactory;
 
@@ -532,28 +533,77 @@ public class CameraService extends Service implements HttpServer.Backend {
     }
 
     private final long createdAtMs = SystemClock.elapsedRealtime();
+    private static final String PREF_RESTART_DAY = "daily_restart_day";
+    /** The app is restarted after this long whatever became of the camera stop or the phone reboot. */
+    private static final long RESTART_DEADLINE_MS = 90_000L;
+    /** Set once the daily restart began: from then on nothing starts the camera again. */
+    private boolean restarting;
+    private String restartDay;
+    private final AtomicBoolean restartDone = new AtomicBoolean();
 
     /**
      * The daily restart at 05:00 Japan time: the phone itself where the system lets a device owner do
-     * that (Android 7+), otherwise the app's process. The recording in progress is closed first.
+     * that (Android 7+), otherwise the app's process. See {@link DailyRestart} for when.
      */
     private void restartIfDue() {
-        if (uptime == null || destroyed || SystemClock.elapsedRealtime() < updatingUntilMs) return;
+        if (uptime == null || destroyed || restarting) return;
         SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
         long now = ServerClock.APP.now();
-        if (!DailyRestart.due(now, p.getString("daily_restart_day", ""), SystemClock.elapsedRealtime() - createdAtMs)) {
-            return;
-        }
-        // Written before anything else, or the fresh start would restart again.
-        if (!p.edit().putString("daily_restart_day", DailyRestart.day(now)).commit()) return;
+        long mono = SystemClock.elapsedRealtime();
+        if (!DailyRestart.due(now, p.getString(PREF_RESTART_DAY, ""), mono - createdAtMs)) return;
+        boolean inUse = (updates != null && updates.busy()) || Kiosk.released(this) || Kiosk.updateWindowActive(this);
+        if (DailyRestart.postpone(now, mono < updatingUntilMs, inUse)) return; // asked again at the next tick
+        beginRestart(DailyRestart.day(now));
+    }
+
+    /** Closes the recording in progress (without blocking the main thread), then {@link #finishRestart}. */
+    private void beginRestart(String day) {
+        restarting = true;
+        restartDay = day;
+        // Viewer-only mode holds no wake lock: stay awake until this is through.
+        power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Z4MotionCam:restart").acquire(2 * RESTART_DEADLINE_MS);
+        // A stuck camera driver or main thread must not leave the device half stopped.
+        new Thread("restart-deadline") {
+            @Override
+            public void run() {
+                SystemClock.sleep(RESTART_DEADLINE_MS);
+                restartProcess();
+            }
+        }.start();
+        // Written first, so that a crash on the way does not bring the same restart again.
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_RESTART_DAY, day).commit();
         uptime.event("毎日05:00の自動再起動を行います");
         uptime.end(UptimeLog.END_DAILY, snapshot());
+        main.removeCallbacks(heartbeat);
+        main.removeCallbacks(frontCheck);
+        main.removeCallbacks(policyTick);
+        main.removeCallbacks(timeSync);
+        if (pipeline == null) finishRestart();
+        else stopPipeline(); // calls finishRestart() when the file is closed (also if a stop was already running)
+    }
+
+    private void finishRestart() {
         saveTime();
-        destroyed = true; // nothing may start the camera again
-        stopPipelineNow();
-        if (rebootDevice()) return;
-        App.startAgain(this, 3_000L);
-        android.os.Process.killProcess(android.os.Process.myPid());
+        // commit() also writes what apply() still had pending: killing the process would lose it.
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_RESTART_DAY, restartDay).commit();
+        if (rebootDevice()) return; // the deadline thread restarts the app if the phone does not go down
+        // Posted: onStartCommand returns first, so the system does not count a death during a start.
+        main.post(new Runnable() {
+            @Override
+            public void run() {
+                restartProcess();
+            }
+        });
+    }
+
+    /** Ends the process; the alarm, START_STICKY and the 5 minute alarm each bring the service back. */
+    private void restartProcess() {
+        if (!restartDone.compareAndSet(false, true)) return;
+        try {
+            App.startAgain(getApplicationContext(), 3_000L);
+        } finally {
+            android.os.Process.killProcess(android.os.Process.myPid());
+        }
     }
 
     private boolean rebootDevice() {
@@ -571,6 +621,7 @@ public class CameraService extends Service implements HttpServer.Backend {
 
     /** Applies settings changed on the phone or from a browser (no-op when nothing changed). */
     private void reloadSettings() {
+        if (restarting) return; // the fresh start reads them
         AppSettings s = AppSettings.load(this);
         if (!s.equals(settings)) applySettings(s);
         else applyPolicy(); // sleep time / battery levels live outside AppSettings
@@ -753,7 +804,8 @@ public class CameraService extends Service implements HttpServer.Backend {
                     public void run() {
                         if (pipeline == p) pipeline = null;
                         pipelineStopping = false;
-                        if (!destroyed) applyPolicy(); // start again if the policy wants it on by now
+                        if (restarting) finishRestart();
+                        else if (!destroyed) applyPolicy(); // start again if the policy wants it on by now
                     }
                 });
             }
@@ -811,6 +863,7 @@ public class CameraService extends Service implements HttpServer.Backend {
      */
     private void applyPolicy() {
         if (policy == null || uptime == null || settings == null) return; // not set up yet
+        if (restarting) return; // the camera is being closed for good
         MonitorPolicy.Input in = new MonitorPolicy.Input();
         in.monoMs = SystemClock.elapsedRealtime();
         in.wallMs = ServerClock.APP.now();

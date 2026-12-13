@@ -222,7 +222,8 @@ final class UpdateManager {
         return null;
     }
 
-    private boolean busy() {
+    /** A check, download or upload is running. */
+    boolean busy() {
         return phase == Phase.CHECKING || phase == Phase.DOWNLOADING || phase == Phase.RECEIVING;
     }
 
