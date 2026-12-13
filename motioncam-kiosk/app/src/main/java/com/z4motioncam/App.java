@@ -14,6 +14,15 @@ import android.preference.PreferenceManager;
 public class App extends Application {
     private static final String PREFS = "crash";
     private static final String K_LAST = "last_crash_wall";
+    private static final String K_CRASHED = "crashed";
+
+    /** Whether the app crashed since this was last asked. */
+    static boolean takeCrashed(Context c) {
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean crashed = p.getBoolean(K_CRASHED, false);
+        if (crashed) p.edit().remove(K_CRASHED).apply();
+        return crashed;
+    }
     /** Time since the phone was started at the last daily restart. */
     static final String PREF_DAILY_AT = "daily_restart_elapsed";
 
@@ -35,6 +44,8 @@ public class App extends Application {
             @Override
             public void uncaughtException(Thread t, Throwable e) {
                 try {
+                    // Read (and cleared) at the next start: the record then says "crash".
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(K_CRASHED, true).commit();
                     scheduleRestart(App.this);
                 } catch (Throwable ignored) {
                     // the original crash handling must run regardless

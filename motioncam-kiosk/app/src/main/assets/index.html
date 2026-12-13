@@ -599,7 +599,9 @@
   }
 
   // ---- uptime log ----
-  var BAD_END = { '突然の電源断（シャットダウン通知なし）': true, 'アプリだけが強制終了（端末は動作継続）': true };
+  var BAD_END = { '突然の電源断（シャットダウン通知なし）': true, 'アプリだけが強制終了（端末は動作継続）': true,
+    '電池切れで停止（推定。終了通知なし）': true, '電池切れによる電源オフ（推定）': true, '過熱で停止（推定。終了通知なし）': true,
+    '過熱による自動シャットダウン（推定）': true, 'アプリの異常終了（クラッシュ）': true };
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   // Japan time on every phone, whatever its own time zone: shift by 9 hours and read the UTC fields.
   function fmtTime(ms) {

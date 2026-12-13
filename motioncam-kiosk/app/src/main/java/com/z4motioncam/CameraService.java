@@ -140,6 +140,24 @@ public class CameraService extends Service implements HttpServer.Backend {
             return "";
         }
     }
+    private long menuOpenedAtMs;
+    private final BroadcastReceiver menuReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!"globalactions".equals(intent.getStringExtra("reason")) || uptime == null) return;
+            menuOpenedAtMs = SystemClock.elapsedRealtime();
+            uptime.event("電源メニューが開かれました（電源ボタンの長押し）");
+        }
+    };
+
+    private int versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+            return 0; // our own package: cannot happen
+        }
+    }
+
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
 
@@ -429,7 +447,9 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void onReceive(Context context, Intent intent) {
             // The OS announces a normal shutdown / reboot (also its low-battery and overheat ones).
-            uptime.end(UptimeLog.END_SHUTDOWN, snapshot());
+            UptimeLog.Snapshot now = snapshot();
+            long menuAgo = menuOpenedAtMs == 0 ? -1 : SystemClock.elapsedRealtime() - menuOpenedAtMs;
+            uptime.end(EndReason.onShutdownNotice(now, menuAgo), now);
             saveTime();
         }
     };
@@ -529,7 +549,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         registerReceiver(clockReceiver, clock);
         clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
 
-        uptime.begin(snapshot());
+        int version = versionCode();
+        int lastVersion = prefs.getInt("uptime_version", version);
+        prefs.edit().putInt("uptime_version", version).apply();
+        uptime.begin(snapshot(), version != lastVersion, App.takeCrashed(this));
+        // Sent by the system when it shows the power menu (long press of the power button).
+        registerReceiver(menuReceiver, new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
         if (offCancelled) uptime.event(StartNotice.cancelledText(offCancelledAt));
         if (App.afterDailyRestart(this)) {
             uptime.event("毎日05:00の自動再起動から戻りました（起動まで約"
@@ -689,6 +714,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         saveTime();
         if (updates != null) updates.shutdown();
         try {
+            unregisterReceiver(menuReceiver);
             unregisterReceiver(clockReceiver);
         } catch (IllegalArgumentException ignored) {
             // never registered

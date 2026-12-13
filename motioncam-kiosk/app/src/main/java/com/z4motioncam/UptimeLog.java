@@ -105,8 +105,17 @@ final class UptimeLog {
         this.clock = clock;
     }
 
-    /** Closes a session left open by a sudden stop, then starts a new one. */
     synchronized void begin(Snapshot now) {
+        begin(now, false, false);
+    }
+
+    /**
+     * Closes a session left open by a sudden stop, then starts a new one.
+     *
+     * @param updated the app is a different version than in that session
+     * @param crashed the app noted a crash since then
+     */
+    synchronized void begin(Snapshot now, boolean updated, boolean crashed) {
         List<String> cur = readLines(current);
         if (!cur.isEmpty()) {
             String[] f = cur.get(0).split("\t", -1);
@@ -116,7 +125,8 @@ final class UptimeLog {
                 long lastWall = parseLong(f[2]);
                 long lastBoot = parseLong(f[3]);
                 // The since-boot counter only goes back when the phone itself restarted.
-                String reason = clock.sinceBootMs() < lastBoot ? END_POWER_LOSS : END_APP_KILLED;
+                String reason = clock.sinceBootMs() < lastBoot
+                        ? EndReason.afterSilentStop(Snapshot.from(f, 4)) : EndReason.appStopped(updated, crashed);
                 appendSession(prevStartWall, lastWall, (lastBoot - prevStartBoot) / 60_000L, reason,
                         Snapshot.from(f, 4));
             }
