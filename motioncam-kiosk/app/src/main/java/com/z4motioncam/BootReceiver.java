@@ -3,8 +3,6 @@ package com.z4motioncam;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.preference.PreferenceManager;
 
 /** Starts monitoring after power on, and again after a reboot (power cut, thermal shutdown, OS update). */
 public class BootReceiver extends BroadcastReceiver {
@@ -28,10 +26,8 @@ public class BootReceiver extends BroadcastReceiver {
             } catch (RuntimeException ignored) {
                 // monitoring must restart regardless
             }
-            // An update installed from this app: the install killed the service, so start it again.
-            SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(context);
-            if (!p.getBoolean(UpdateManager.PREF_RESTART, false)) return;
         }
+        // Also after any update (from this app, adb or the installer): it killed the running app.
         // The service first: newer Android versions may refuse to open a screen from here, and
         // monitoring must not depend on it (the service brings the screen up itself later).
         context.startService(new Intent(context, CameraService.class));

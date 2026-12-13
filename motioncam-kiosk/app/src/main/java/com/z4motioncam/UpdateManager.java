@@ -68,7 +68,6 @@ final class UpdateManager {
     static final String PREF_FAILS = "update_fails";
     static final String PREF_MANIFEST = "update_manifest";
     static final String PREF_SEEN_VC = "update_seen_vc";
-    static final String PREF_RESTART = "update_restart";
     private static final long MANUAL_GAP_MS = 5_000L;
 
     private final Context context;
@@ -128,7 +127,7 @@ final class UpdateManager {
         if (seen != 0 && cur > seen) {
             host.event("アプリを更新しました（版 " + seen + " → " + cur + "）。録画と設定は引き継がれています");
         }
-        p.edit().putInt(PREF_SEEN_VC, cur).putBoolean(PREF_RESTART, false).apply();
+        p.edit().putInt(PREF_SEEN_VC, cur).apply();
         UpdateManifest m = newer(loadManifest(p, cur), pushedReady(cur));
         available = m;
         store.cleanup(cur, m == null ? -1 : m.versionCode, System.currentTimeMillis());
@@ -333,7 +332,6 @@ final class UpdateManager {
                 public void run() {
                     try {
                         File apk = engine.verifyReady(m.versionCode);
-                        prefs().edit().putBoolean(PREF_RESTART, true).apply();
                         host.installSilently(apk, m.versionName);
                     } catch (UpdateException e) {
                         host.event("更新を導入できません: " + e.userMessage);
@@ -363,7 +361,6 @@ final class UpdateManager {
             public void run() {
                 try {
                     File apk = engine.verifyReady(m.versionCode);
-                    prefs().edit().putBoolean(PREF_RESTART, true).apply();
                     host.event("更新 " + m.versionName + " の導入画面を開きます（Android の標準画面で確認してください）");
                     host.launchInstaller(installIntent(apk));
                 } catch (UpdateException e) {

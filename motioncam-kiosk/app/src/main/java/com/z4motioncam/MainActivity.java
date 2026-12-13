@@ -50,6 +50,8 @@ public class MainActivity extends Activity {
     private boolean resumed;
     private boolean bound;
     private boolean startDark;
+    /** The person started the app: the service is told to monitor as soon as it may be started. */
+    private boolean appStart;
     private long shownSeq = -1;
     private int tick;
     private Button monitorButton;
@@ -122,6 +124,7 @@ public class MainActivity extends Activity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON);
         }
         applyScreenPolicy();
+        appStart = openedByPerson(getIntent(), savedInstanceState != null);
         startDark = restarted || getIntent().getBooleanExtra(EXTRA_START_DARK, false);
         setContentView(R.layout.activity_main);
         preview = (ImageView) findViewById(R.id.preview);
@@ -172,6 +175,7 @@ public class MainActivity extends Activity {
                 showUpdateDialog();
             }
         });
+        Kiosk.grantCamera(this);
         if (!needsCamera() || hasCameraPermission()) {
             startMonitoring();
         } else if (Build.VERSION.SDK_INT >= 23) {
@@ -207,7 +211,9 @@ public class MainActivity extends Activity {
 
     private void startMonitoring() {
         // RELOAD applies settings changed in SettingsActivity; it is a no-op when nothing changed.
-        startService(new Intent(this, CameraService.class).setAction(CameraService.ACTION_RELOAD));
+        startService(new Intent(this, CameraService.class)
+                .setAction(appStart ? CameraService.ACTION_APP_START : CameraService.ACTION_RELOAD));
+        appStart = false;
         if (!bound) bound = bindService(new Intent(this, CameraService.class), connection, Context.BIND_AUTO_CREATE);
     }
 
@@ -217,6 +223,15 @@ public class MainActivity extends Activity {
         setIntent(intent);
         startDark = intent.getBooleanExtra(EXTRA_START_DARK, false);
         Kiosk.enterIfNeeded(this); // brought back after a temporary release
+        // The icon tapped while the app was already running.
+        if (openedByPerson(intent, false)) {
+            appStart = true;
+            if (!needsCamera() || hasCameraPermission()) startMonitoring();
+        }
+    }
+
+    private static boolean openedByPerson(Intent i, boolean restored) {
+        return AppStart.openedByPerson(i.getAction(), i.hasCategory(Intent.CATEGORY_LAUNCHER), restored);
     }
 
     /** Kiosk on: the switch screen (the home of the kiosk). Kiosk not yet set up: its setup. */
@@ -250,6 +265,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        App.start.monitoringShown(); // the switch screen opened from here must stay
         hideSystemBars();
         boolean owner = Kiosk.isDeviceOwner(this);
         kioskButton.setVisibility(owner ? View.VISIBLE : View.GONE);

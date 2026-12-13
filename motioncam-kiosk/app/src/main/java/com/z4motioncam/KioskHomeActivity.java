@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -97,7 +98,8 @@ public class KioskHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Kiosk.enterIfNeeded(this);
-        boolean handOver = App.takeStartHandover(); // power on, app start: monitoring, not this screen
+        // Power on, app start: monitoring, not this screen.
+        boolean handOver = App.start.takeHandover(SystemClock.elapsedRealtime());
         afterRestart = false;
         if (handOver) {
             toDarkCamera.run();

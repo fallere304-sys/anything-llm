@@ -45,6 +45,8 @@ import javax.net.ssl.SSLSocketFactory;
  */
 public class CameraService extends Service implements HttpServer.Backend {
     static final String ACTION_RELOAD = "com.z4motioncam.RELOAD";
+    /** A person started the app: as {@link #ACTION_RELOAD}, and monitoring goes on. */
+    static final String ACTION_APP_START = "com.z4motioncam.APP_START";
     private static final String TAG = "CameraService";
     private static final int NOTIFICATION_ID = 1;
 
@@ -150,12 +152,12 @@ public class CameraService extends Service implements HttpServer.Backend {
     private volatile String batteryHealth = "";
     private volatile UptimeLog uptime;
     /**
-     * Monitoring on/off, switchable from the phone or a browser and kept across restarts. Off stops
+     * Monitoring on/off, switchable from the phone or a browser. Off lasts until the app is started
+     * again (by a person, at power on or by itself): it is deliberately not kept. Off stops
      * only the camera (no detection, recording or live view); the web servers, locks and the dark
      * screen stay, so it can be switched back on at any time.
      */
     private volatile boolean monitoring = true;
-    static final String PREF_MONITORING = "monitoring";
     private SettingsApi settingsApi;
     /** Decides whether the camera may run (user switch, heat, battery, sleep time, update); see MonitorPolicy. */
     private MonitorPolicy policy;
@@ -482,10 +484,10 @@ public class CameraService extends Service implements HttpServer.Backend {
         // The state the decision depends on must exist before the first settings / battery callback.
         settingsApi = new SettingsApi(this);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-        // Every start (power on, app opened, crash, daily restart, update) goes to monitoring. Heat,
-        // low battery and sleep time stay in force: they are separate reasons (MonitorPolicy).
-        monitoring = true;
-        prefs.edit().putBoolean(PREF_MONITORING, true).apply();
+        // Every start of the service (power on, app opened, crash, daily restart, update) goes to
+        // monitoring, the field's initial value. Heat, low battery and sleep time stay in force: they are
+        // separate reasons (MonitorPolicy).
+        Kiosk.grantCamera(this); // power on: nobody is there to answer a permission question
         // First: nothing may record or journal before the clock is back.
         ServerClock.APP.restore(prefs.getString(PREF_TIME, null), bootId());
         uptime = new UptimeLog(new File(getFilesDir(), "uptime"), new UptimeLog.Clock() {
@@ -536,8 +538,18 @@ public class CameraService extends Service implements HttpServer.Backend {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_RELOAD.equals(intent.getAction())) reloadSettings();
-        else restartIfDue(); // the 5 minute alarm also gets here when nothing keeps the CPU awake
+        String action = intent == null ? null : intent.getAction();
+        if (ACTION_RELOAD.equals(action)) {
+            reloadSettings();
+        } else if (ACTION_APP_START.equals(action)) {
+            reloadSettings();
+            if (!monitoring) {
+                uptime.event("アプリが起動されたため、監視をオンにしました");
+                setMonitoring(true);
+            }
+        } else {
+            restartIfDue(); // the 5 minute alarm also gets here when nothing keeps the CPU awake
+        }
         return START_STICKY;
     }
 
@@ -1155,7 +1167,6 @@ public class CameraService extends Service implements HttpServer.Backend {
     @Override
     public void setMonitoring(final boolean on) {
         monitoring = on; // only the user's own switch; heat, battery and sleep time are separate reasons
-        PreferenceManager.getDefaultSharedPreferences(this).edit().putBoolean(PREF_MONITORING, on).apply();
         main.post(new Runnable() {
             @Override
             public void run() {

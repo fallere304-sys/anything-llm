@@ -1,5 +1,6 @@
 package com.z4motioncam;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.admin.DevicePolicyManager;
@@ -96,6 +97,28 @@ final class Kiosk {
     static String state(Context c) {
         if (!enabled(c)) return STATE_OFF;
         return release(c).active(System.currentTimeMillis()) ? STATE_RELEASED : STATE_ON;
+    }
+
+    // ---- camera permission ----
+
+    /**
+     * A device owner may grant itself the camera (Android 6+): an unattended start must not end at a
+     * permission question, which nobody answers and which lock task mode would not even show.
+     */
+    static void grantCamera(Context c) {
+        if (Build.VERSION.SDK_INT < 23 || !isDeviceOwner(c)
+                || c.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        setCameraGrant(c, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED);
+    }
+
+    private static void setCameraGrant(Context c, int state) {
+        try {
+            dpm(c).setPermissionGrantState(admin(c), c.getPackageName(), Manifest.permission.CAMERA, state);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "camera permission", e);
+        }
     }
 
     // ---- PIN ----
@@ -418,6 +441,8 @@ final class Kiosk {
             }
         }
         setBars(a, false, failed);
+        // The camera stays allowed, but is the person's to change again.
+        if (Build.VERSION.SDK_INT >= 23) setCameraGrant(a, DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT);
         prefs(a).edit().clear().commit();
         try {
             a.stopLockTask();
