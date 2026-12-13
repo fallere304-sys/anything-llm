@@ -158,6 +158,10 @@ public class CameraService extends Service implements HttpServer.Backend {
      * screen stay, so it can be switched back on at any time.
      */
     private volatile boolean monitoring = true;
+    private static final String PREF_MONITORING = "monitoring";
+    /** When a start last cancelled a manual off (server time), 0 once the switch was used again. */
+    private static final String PREF_OFF_CANCELLED = "off_cancelled_at";
+    private volatile long offCancelledAt;
     private SettingsApi settingsApi;
     /** Decides whether the camera may run (user switch, heat, battery, sleep time, update); see MonitorPolicy. */
     private MonitorPolicy policy;
@@ -490,6 +494,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         Kiosk.grantCamera(this); // power on: nobody is there to answer a permission question
         // First: nothing may record or journal before the clock is back.
         ServerClock.APP.restore(prefs.getString(PREF_TIME, null), bootId());
+        // A cancelled manual off is told (viewer-only mode films nothing, so there is nothing to tell).
+        boolean offCancelled = !prefs.getBoolean(PREF_MONITORING, true) && AppSettings.load(this).cameraEnabled();
+        offCancelledAt = offCancelled ? ServerClock.APP.now() : prefs.getLong(PREF_OFF_CANCELLED, 0);
+        monitoring = true;
+        prefs.edit().putBoolean(PREF_MONITORING, true).putLong(PREF_OFF_CANCELLED, offCancelledAt).apply();
         uptime = new UptimeLog(new File(getFilesDir(), "uptime"), new UptimeLog.Clock() {
             @Override
             public long wallMs() {
@@ -521,6 +530,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
 
         uptime.begin(snapshot());
+        if (offCancelled) uptime.event(StartNotice.cancelledText(offCancelledAt));
         if (App.afterDailyRestart(this)) {
             uptime.event("毎日05:00の自動再起動から戻りました（起動まで約"
                     + (SystemClock.elapsedRealtime() - prefs.getLong(App.PREF_DAILY_AT, 0)) / 1000 + "秒）");
@@ -544,8 +554,14 @@ public class CameraService extends Service implements HttpServer.Backend {
         } else if (ACTION_APP_START.equals(action)) {
             reloadSettings();
             if (!monitoring) {
-                uptime.event("アプリが起動されたため、監視をオンにしました");
                 setMonitoring(true);
+                if (settings.cameraEnabled()) {
+                    // Told like any other start that cancels a manual off.
+                    offCancelledAt = ServerClock.APP.now();
+                    PreferenceManager.getDefaultSharedPreferences(this).edit()
+                            .putLong(PREF_OFF_CANCELLED, offCancelledAt).apply();
+                    uptime.event(StartNotice.cancelledText(offCancelledAt));
+                }
             }
         } else {
             restartIfDue(); // the 5 minute alarm also gets here when nothing keeps the CPU awake
@@ -1031,6 +1047,16 @@ public class CameraService extends Service implements HttpServer.Backend {
         return settings;
     }
 
+    private long offCancelledShown() {
+        return StartNotice.shownSince(offCancelledAt, ServerClock.APP.now());
+    }
+
+    /** What the screen says once after the app started (it comes up dark). */
+    String startToast() {
+        MonitorPolicy.Decision d = decision;
+        return StartNotice.toast(d == null || d.active() ? null : d.text, offCancelledShown() > 0);
+    }
+
     String url() {
         String ip = NetUtil.localIpv4();
         return "http://" + (ip == null ? "(未接続)" : ip) + ":" + settings.port + "/";
@@ -1054,7 +1080,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
         MonitorPolicy.Decision d = decision;
         if (!monitoring && d != null && d.reasons.size() == 1) {
-            sb.append("■ 監視オフ（カメラ停止中。ブラウザまたはこの画面から再開できます）");
+            sb.append("■ 監視オフ（カメラ停止中。ブラウザまたはこの画面から再開できます。再起動すると自動でオンに戻ります）");
         } else if (d != null && !d.active()) {
             sb.append("■ 監視停止中: ").append(d.text);
         } else if (p == null) {
@@ -1067,6 +1093,8 @@ public class CameraService extends Service implements HttpServer.Backend {
             if (settings.personMode()) sb.append(p.personPresent() ? "  人: あり" : "  人: なし");
         }
         sb.append('\n');
+        long cancelled = offCancelledShown();
+        if (cancelled > 0) sb.append(StartNotice.cancelledText(cancelled)).append('\n');
         sb.append("検知モード: ").append(settings.personMode()
                 ? "人を認識（動きを見て、顔・形・体のモデルで人を判定。厳しさ " + settings.personSens + "）" : "動体検知（動きがあれば録画）");
         if (settings.personMode() && p != null) {
@@ -1155,6 +1183,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         sb.append(",\"time\":").append(ServerClock.APP.statusJson());
         // "since" changes with every start of the app: an open page then reconnects its live picture.
         sb.append(",\"since\":").append(uptime.startWallMs()).append(",\"dailyRestart\":").append(uptime.lastDailyRestartMs());
+        sb.append(",\"offCancelled\":").append(offCancelledShown());
         return sb.toString();
     }
 
@@ -1167,6 +1196,9 @@ public class CameraService extends Service implements HttpServer.Backend {
     @Override
     public void setMonitoring(final boolean on) {
         monitoring = on; // only the user's own switch; heat, battery and sleep time are separate reasons
+        offCancelledAt = 0; // somebody has seen to the switch
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putBoolean(PREF_MONITORING, on)
+                .remove(PREF_OFF_CANCELLED).apply();
         main.post(new Runnable() {
             @Override
             public void run() {

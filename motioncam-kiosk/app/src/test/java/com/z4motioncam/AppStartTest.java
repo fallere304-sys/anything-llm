@@ -45,4 +45,14 @@ public class AppStartTest {
     public void screenBuiltAgainByAndroidDoesNot() {
         assertFalse(AppStart.openedByPerson(MAIN, true, true));
     }
+
+    @Test
+    public void askingWhetherAHandoverIsPendingDoesNotUseItUp() {
+        AppStart s = new AppStart(10_000L);
+        assertTrue(s.handoverPending(10_000L));
+        assertTrue(s.takeHandover(11_000L));
+        assertFalse(s.handoverPending(11_000L));
+        assertTrue(s.justStarted(11_000L));
+        assertFalse(s.justStarted(10_000L + AppStart.HANDOVER_MS));
+    }
 }

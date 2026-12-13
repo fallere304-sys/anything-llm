@@ -219,6 +219,7 @@
         + (s.power ? '（' + s.power + '）' : '') + '  空き ' + (s.freeBytes / 1e9).toFixed(1) + ' GB';
       if (s.lastMotion) txt += '  最終検知 ' + fmtClock(s.lastMotion);
       if (s.dailyRestart) txt += '  毎日の自動再起動 ' + fmtClock(s.dailyRestart);
+      if (s.offCancelled) txt += '  ⚠ ' + fmtClock(s.offCancelled) + ' の起動で監視オフを解除しました';
       if (s.time && !s.time.synced) txt += '  ⚠ 時刻未確認（録画の時刻がずれている可能性）';
       st.textContent = txt;
       st.className = s.state === 'recording' ? 'rec' : (s.state === 'paused' ? 'off' : '');
@@ -232,7 +233,7 @@
 
   monToggle.addEventListener('click', function () {
     var on = !monitoring;
-    if (!on && !confirm('監視をオフにしますか？\nカメラを止め、動体検知・録画も止まります。いつでもここからオンに戻せます。')) return;
+    if (!on && !confirm('監視をオフにしますか？\nカメラを止め、動体検知・録画も止まります。いつでもここからオンに戻せます。\nカメラが再起動すると（毎朝5時の自動再起動を含む）、自動で監視オンに戻ります。')) return;
     monToggle.disabled = true;
     gs('setMonitoring', camId, on, function (err) {
       monToggle.disabled = false;

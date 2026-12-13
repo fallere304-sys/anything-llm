@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.MotionEvent;
 import android.view.View;
@@ -59,12 +60,15 @@ public class MainActivity extends Activity {
     private View kioskButton;
     /** The kiosk setup is offered once per app start, not at every return to this screen. */
     private static boolean kioskOffered;
+    /** "Monitoring began" is said once per app start. */
+    private static boolean startTold;
 
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((CameraService.LocalBinder) binder).service();
             refresh.run();
+            tellStart();
             maybeAskOverlayPermission();
         }
 
@@ -152,6 +156,7 @@ public class MainActivity extends Activity {
                 if (!Kiosk.enabled(MainActivity.this)) {
                     service.setMonitoring(next);
                     updateMonitorButton();
+                    warnOffIsNotKept(next);
                     return;
                 }
                 // Kiosk on: switching monitoring needs the kiosk PIN.
@@ -160,6 +165,7 @@ public class MainActivity extends Activity {
                     public void ok() {
                         if (service != null) service.setMonitoring(next);
                         updateMonitorButton();
+                        warnOffIsNotKept(next);
                     }
 
                     @Override
@@ -281,6 +287,14 @@ public class MainActivity extends Activity {
         }
         setDimmed(startDark);
         startDark = false;
+    }
+
+    /** The screen comes up black at power on: say that monitoring began (not at the 05:00 restart). */
+    private void tellStart() {
+        if (startTold || service == null || !App.start.justStarted(SystemClock.elapsedRealtime())) return;
+        startTold = true;
+        if (App.afterDailyRestart(this) || !service.settings().cameraEnabled()) return;
+        Toast.makeText(this, service.startToast(), Toast.LENGTH_LONG).show();
     }
 
     private void maybeAskOverlayPermission() {
@@ -417,6 +431,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
         updateUpdateButton();
+    }
+
+    private void warnOffIsNotKept(boolean on) {
+        if (!on) Toast.makeText(this, R.string.monitor_off_until_start, Toast.LENGTH_LONG).show();
     }
 
     private void updateMonitorButton() {

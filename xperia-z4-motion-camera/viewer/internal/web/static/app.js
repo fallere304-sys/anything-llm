@@ -189,6 +189,7 @@
       if (st.battery != null) ex.push('電池 ' + st.battery + '%');
       if (st.tempC != null) ex.push(st.tempC + '℃');
       if (st.dailyRestart) ex.push('毎日の再起動 ' + T.fmtDay(st.dailyRestart) + ' ' + T.fmtClock(st.dailyRestart));
+      if (st.offCancelled) ex.push('⚠ ' + T.fmtDay(st.offCancelled) + ' ' + T.fmtClock(st.offCancelled) + ' の起動で監視オフを解除');
       p.extra.textContent = ex.join(' ');
       p.time.hidden = !(st.time && st.time.synced === false); // absent: a camera or viewer that does not report it
       p.mon.textContent = mon ? '監視をオフ' : '監視をオン'; p.mon.disabled = c.conn !== 'ok';

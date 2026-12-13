@@ -13,6 +13,16 @@ final class AppStart {
         this.startedAtMs = startedAtMs;
     }
 
+    /** The process has only just started. */
+    boolean justStarted(long nowMs) {
+        return nowMs - startedAtMs < HANDOVER_MS;
+    }
+
+    /** {@link #takeHandover} would still say yes (asking does not use it up). */
+    boolean handoverPending(long nowMs) {
+        return !handedOver && justStarted(nowMs);
+    }
+
     /** True at most once per process: the switch screen is to give way to the status screen at once. */
     boolean takeHandover(long nowMs) {
         boolean take = !handedOver && nowMs - startedAtMs < HANDOVER_MS;

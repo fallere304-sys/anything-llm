@@ -4,6 +4,7 @@
     <string name="settings">設定</string>
     <string name="monitor_off">監視オフ</string>
     <string name="monitor_on">監視オン</string>
+    <string name="monitor_off_until_start">監視オフにしました。アプリや端末が再起動すると（毎朝5時の自動再起動を含む）、自動で監視オンに戻ります</string>
     <string name="cancel">キャンセル</string>
     <string name="notif_title">動体検知カメラ 稼働中</string>
     <string name="permission_denied">カメラの権限がないため起動できません</string>

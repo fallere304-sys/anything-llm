@@ -35,6 +35,8 @@ public class KioskHomeActivity extends Activity {
 
     /** Put up by Android itself right after the daily restart: stays dark and hands over at once. */
     private boolean afterRestart;
+    /** On the way to the monitoring screen: stay dark until it has covered this one. */
+    private boolean handingOver;
 
     private void setBrightness(float value) {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -79,7 +81,13 @@ public class KioskHomeActivity extends Activity {
         }
         setContentView(row);
         afterRestart = App.afterDailyRestart(this);
-        if (afterRestart) setBrightness(0f); // before the first frame: no bright buttons at 05:00
+        // Before the first frame: no bright buttons at 05:00, or when a crash restarts the app at night.
+        if (afterRestart || (App.start.handoverPending(SystemClock.elapsedRealtime()) && monitors())) setBrightness(0f);
+    }
+
+    /** False in viewer-only mode: there is no monitoring to go to. */
+    private boolean monitors() {
+        return AppSettings.load(this).cameraEnabled();
     }
 
     @Override
@@ -98,10 +106,10 @@ public class KioskHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Kiosk.enterIfNeeded(this);
-        // Power on, app start: monitoring, not this screen.
-        boolean handOver = App.start.takeHandover(SystemClock.elapsedRealtime());
+        // Power on, app start: monitoring, not this screen. (Viewer-only: just the dark screen at 05:00.)
+        handingOver = (App.start.takeHandover(SystemClock.elapsedRealtime()) && monitors()) || (afterRestart && App.afterDailyRestart(this));
         afterRestart = false;
-        if (handOver) {
+        if (handingOver) {
             toDarkCamera.run();
         } else {
             setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
@@ -112,7 +120,7 @@ public class KioskHomeActivity extends Activity {
     @Override
     protected void onPause() {
         ui.removeCallbacks(toDarkCamera);
-        setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+        if (!handingOver) setBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         super.onPause();
     }
 
