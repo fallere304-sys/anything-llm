@@ -2,6 +2,7 @@ package com.z4motioncam;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -20,6 +21,15 @@ public class UptimeLogTest {
 
         public long wallMs() { return wall; }
         public long sinceBootMs() { return boot; }
+        String id = "boot-1";
+        public String bootId() { return id; }
+
+        /** The phone was off for this long and has just come up again. */
+        void reboot(int offMinutes) {
+            wall += offMinutes * 60_000L;
+            boot = 40_000L;
+            id += "+";
+        }
 
         void advanceMinutes(int m) {
             wall += m * 60_000L;
@@ -56,8 +66,7 @@ public class UptimeLogTest {
         long lastBeat = c.wall;
 
         // Phone is off for 4 hours, then boots: the since-boot counter restarts from ~0.
-        c.wall += 4 * 3600_000L;
-        c.boot = 40_000L;
+        c.reboot(4 * 60);
         UptimeLog after = new UptimeLog(dir, c);
         after.begin(snap(100, 28f, "満充電"));
         String j = after.json();
@@ -114,7 +123,7 @@ public class UptimeLogTest {
         run(log, c, 30, snap(90, 33f, "充電中"));
         log.end(UptimeLog.END_SHUTDOWN, snap(90, 33f, "充電中"));
         log.end(UptimeLog.END_STOP, snap(90, 33f, "充電中")); // onDestroy after the shutdown notice
-        c.boot = 10_000L;
+        c.reboot(1);
         UptimeLog next = new UptimeLog(dir, c);
         next.begin(snap(90, 30f, "充電中"));
         String j = next.json();
@@ -156,5 +165,75 @@ public class UptimeLogTest {
         assertTrue(json, second > 0 && first > second); // newest first
         assertTrue(json, json.contains("\"t\":" + t1));
         assertFalse(json, json.contains("\\t"));
+    }
+
+    /** Runs a session, brings up the power menu, stays alive for {@code aliveSec} and then loses power. */
+    private String cutAfterMenu(int aliveSec) throws Exception {
+        File dir = tmp.newFolder();
+        FakeClock c = new FakeClock();
+        UptimeLog log = new UptimeLog(dir, c);
+        log.begin(snap(80, 30f, "充電中"));
+        run(log, c, 3, snap(80, 30f, "充電中"));
+        log.powerMenuOpened(snap(80, 30f, "充電中"));
+        for (int s = 5; s <= aliveSec; s += 5) {
+            c.wall += 5_000L;
+            c.boot += 5_000L;
+            log.keepAlive(snap(80, 30f, "充電中"));
+        }
+        c.reboot(10);
+        UptimeLog after = new UptimeLog(dir, c);
+        after.begin(snap(80, 30f, "充電中"));
+        assertEquals(10, after.previousStop().offMinutes);
+        return after.previousStop().reason;
+    }
+
+    @Test
+    public void powerGoneRightAfterThePowerMenuWasTheButton() throws Exception {
+        assertEquals(EndReason.BUTTON_HELD, cutAfterMenu(0));
+        assertEquals(EndReason.BUTTON_HELD, cutAfterMenu(25));
+        // Still running long after the menu: whatever stopped it later was something else.
+        assertEquals(UptimeLog.END_POWER_LOSS, cutAfterMenu(30));
+    }
+
+    @Test
+    public void theBootIdTellsARestartEvenWhenTheCounterDoesNot() {
+        FakeClock c = new FakeClock();
+        c.boot = 30_000L;
+        new UptimeLog(tmp.getRoot(), c).begin(snap(80, 30f, "充電中"));
+        c.reboot(5);
+        c.boot = 90_000L; // the app came up later after this boot than it did before
+        UptimeLog after = new UptimeLog(tmp.getRoot(), c);
+        after.begin(snap(80, 30f, "充電中"));
+        assertEquals(UptimeLog.END_POWER_LOSS, after.previousStop().reason);
+    }
+
+    @Test
+    public void plannedRestartsDoNotHideTheLastRealStop() {
+        File dir = tmp.getRoot();
+        FakeClock c = new FakeClock();
+        UptimeLog log = new UptimeLog(dir, c);
+        log.begin(snap(80, 30f, "充電中"));
+        assertNull(log.previousStop());
+        assertNull(log.lastUnplannedStop());
+        c.advanceMinutes(5);
+        long off = c.wall;
+        log.end(EndReason.POWER_MENU, snap(80, 30f, "充電中"));
+        c.reboot(125);
+        UptimeLog second = new UptimeLog(dir, c);
+        second.begin(snap(80, 30f, "充電中"));
+        c.advanceMinutes(60);
+        second.end(UptimeLog.END_DAILY, snap(80, 30f, "充電中"));
+        c.advanceMinutes(1);
+        UptimeLog third = new UptimeLog(dir, c);
+        third.begin(snap(80, 30f, "充電中"));
+        assertEquals(UptimeLog.END_DAILY, third.previousStop().reason);
+        UptimeLog.Stop s = third.lastUnplannedStop();
+        assertEquals(off, s.endMs);
+        assertEquals(125, s.offMinutes);
+        assertEquals("{\"at\":" + off + ",\"who\":\"はい（推定）\",\"cause\":\"電源メニュー\",\"off\":\"約2時間5分\"}",
+                s.json());
+        String j = third.json();
+        assertTrue(j, j.contains("\"who\":\"はい（推定）\",\"cause\":\"電源メニュー\",\"off\":\"約2時間5分\",\"planned\":false"));
+        assertTrue(j, j.contains("\"off\":\"約1分\",\"planned\":true"));
     }
 }

@@ -14,6 +14,9 @@
   #state.off { color: #ffb74d; font-weight: bold; }
   #monToggle { margin-left: auto; font-size: 14px; padding: 7px 12px; }
   #monToggle.on { background: #b3261e; }
+  #lastStop { padding: 6px 16px; background: #262626; font-size: 14px; }
+  #lastStop:empty { display: none; }
+  #lastStop b, .sess .who b { font-size: 16px; color: #ffb74d; }
   main { max-width: 960px; margin: 0 auto; padding: 12px 16px 40px; }
   .view { position: relative; background: #000; border-radius: 8px; overflow: hidden;
           aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; }
@@ -111,6 +114,7 @@
   <span id="state">接続中…</span>
   <button type="button" id="monToggle" class="hidden">監視オフ</button>
 </header>
+<div id="lastStop"></div>
 <main>
   <div id="offCancelled" class="meta hidden" role="status"></div>
   <div class="view">
@@ -599,9 +603,6 @@
   }
 
   // ---- uptime log ----
-  var BAD_END = { '突然の電源断（シャットダウン通知なし）': true, 'アプリだけが強制終了（端末は動作継続）': true,
-    '電池切れで停止（推定。終了通知なし）': true, '電池切れによる電源オフ（推定）': true, '過熱で停止（推定。終了通知なし）': true,
-    '過熱による自動シャットダウン（推定）': true, 'アプリの異常終了（クラッシュ）': true };
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
   // Japan time on every phone, whatever its own time zone: shift by 9 hours and read the UTC fields.
   function fmtTime(ms) {
@@ -619,6 +620,19 @@
     if (x.thermal) parts.push('負荷制御 ' + x.thermal);
     return parts.join('・');
   }
+  // "Did a person switch it off?" as a short answer; the words come from the device.
+  function answer(box, x) {
+    box.appendChild(el('span', '人が端末を操作して切った？ '));
+    box.appendChild(el('b', x.who));
+    box.appendChild(el('span', '（' + x.cause + '）'));
+  }
+  function showLastStop(x) {
+    var box = $('lastStop');
+    box.textContent = '';
+    if (!x) return;
+    box.appendChild(el('div', '前回の停止 ' + fmtTime(x.at) + '（停止していた時間 ' + x.off + '）', 'meta'));
+    answer(box, x);
+  }
   function loadUptime() {
     getJson('/api/uptime', function (err, u) {
       var now = $('upNow');
@@ -630,9 +644,13 @@
       if (!u.sessions.length) box.appendChild(el('div', '過去の記録はまだありません', 'meta'));
       for (var i = 0; i < u.sessions.length && i < 30; i++) {
         var x = u.sessions[i];
-        var d = el('div', null, 'sess' + (BAD_END[x.reason] ? ' bad' : ''));
+        var d = el('div', null, 'sess' + (x.planned ? '' : ' bad'));
         d.appendChild(el('div', fmtTime(x.start) + ' → ' + fmtTime(x.end) + '（' + fmtDur(x.minutes) + '）', 'when'));
-        d.appendChild(el('div', '終わり方: ' + x.reason, 'how'));
+        var who = el('div', null, 'who');
+        answer(who, x);
+        d.appendChild(who);
+        d.appendChild(el('div', '停止していた時間: ' + x.off, 'meta'));
+        d.appendChild(el('div', '終わり方: ' + x.reason, 'meta'));
         d.appendChild(el('div', '直前の状態: ' + fmtSnap(x.last), 'meta'));
         box.appendChild(d);
       }
@@ -984,6 +1002,7 @@
       }
       showRemote(s.remote);
       showPolicy(s.policy);
+      showLastStop(s.lastStop);
       showUpdate(s.update);
       // Refresh the list when a recording has just finished (not while a delete is running).
       if (lastState === 'recording' && s.state !== 'recording' && !busy) loadList();

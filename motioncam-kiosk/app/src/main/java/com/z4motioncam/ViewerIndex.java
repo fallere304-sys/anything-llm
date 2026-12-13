@@ -167,7 +167,7 @@ final class ViewerIndex {
         JSONObject out = new JSONObject();
         CamState s = cams.get(cam);
         if (s == null) return out;
-        for (String k : new String[] {"state", "battery", "tempC", "monitoring", "rotation", "mode", "time", "dailyRestart", "offCancelled"}) {
+        for (String k : new String[] {"state", "battery", "tempC", "monitoring", "rotation", "mode", "time", "dailyRestart", "offCancelled", "lastStop"}) {
             if (s.status.has(k)) {
                 try {
                     out.put(k, s.status.get(k));

@@ -8,11 +8,21 @@ final class EndReason {
     static final String POWER_MENU = "端末の操作（電源メニュー）で電源オフ・再起動（推定）";
     static final String SHUTDOWN_BATTERY = "電池切れによる電源オフ（推定）";
     static final String SHUTDOWN_HEAT = "過熱による自動シャットダウン（推定）";
-    static final String SHUTDOWN_OTHER = "電源オフ・再起動（電源メニューは開かれていません。原因は特定できません）";
+    static final String SHUTDOWN_OTHER = "電源オフ・再起動（原因は特定できません）";
+    static final String BUTTON_HELD = "電源ボタンの長押しの直後に停止（端末の操作で強制的に電源オフ。推定）";
     static final String LOSS_BATTERY = "電池切れで停止（推定。終了通知なし）";
     static final String LOSS_HEAT = "過熱で停止（推定。終了通知なし）";
     static final String APP_UPDATED = "アプリの更新のため再起動";
     static final String APP_CRASHED = "アプリの異常終了（クラッシュ）";
+
+    // The short answer to "did a person switch the power off by operating the device?"
+    static final String WHO_YES = "はい（推定）";
+    static final String WHO_NO = "いいえ（推定）";
+    static final String WHO_AUTO = "いいえ（自動の再起動）";
+    static final String WHO_APP = "いいえ（アプリだけの停止）";
+    static final String WHO_UNKNOWN = "不明";
+    /** A stop of the app alone is worth a mail only when monitoring was away this long. */
+    static final long APP_MAIL_MINUTES = 5;
 
     /** At or below this charge, without external power, the battery is taken to be the reason. */
     static final int EMPTY_PCT = 3;
@@ -39,8 +49,13 @@ final class EndReason {
         return SHUTDOWN_OTHER;
     }
 
-    /** The phone stopped without a word; {@code last} is from the last heartbeat. */
-    static String afterSilentStop(UptimeLog.Snapshot last) {
+    /**
+     * The phone stopped without a word; {@code last} is from the last heartbeat.
+     *
+     * @param menuJustOpened the power menu had just come up and the phone was not seen alive long after
+     */
+    static String afterSilentStop(UptimeLog.Snapshot last, boolean menuJustOpened) {
+        if (menuJustOpened) return BUTTON_HELD;
         if (empty(last)) return LOSS_BATTERY;
         if (last.tempC >= HOT_C) return LOSS_HEAT;
         return UptimeLog.END_POWER_LOSS;
@@ -50,5 +65,77 @@ final class EndReason {
     static String appStopped(boolean updated, boolean crashed) {
         if (updated) return APP_UPDATED;
         return crashed ? APP_CRASHED : UptimeLog.END_APP_KILLED;
+    }
+
+    /** One of the WHO_ answers. Anything not recognised (older records too) is {@link #WHO_UNKNOWN}. */
+    static String who(String reason) {
+        switch (reason) {
+            case POWER_MENU:
+            case BUTTON_HELD:
+                return WHO_YES;
+            case SHUTDOWN_BATTERY:
+            case SHUTDOWN_HEAT:
+            case LOSS_BATTERY:
+            case LOSS_HEAT:
+                return WHO_NO;
+            case UptimeLog.END_DAILY:
+                return WHO_AUTO;
+            case UptimeLog.END_STOP:
+            case UptimeLog.END_APP_KILLED:
+            case APP_UPDATED:
+            case APP_CRASHED:
+                return WHO_APP;
+            default:
+                return WHO_UNKNOWN;
+        }
+    }
+
+    /** A word or two to go with the answer. */
+    static String cause(String reason) {
+        switch (reason) {
+            case POWER_MENU:
+                return "電源メニュー";
+            case BUTTON_HELD:
+                return "電源ボタン長押し";
+            case SHUTDOWN_BATTERY:
+            case LOSS_BATTERY:
+                return "電池切れ";
+            case SHUTDOWN_HEAT:
+            case LOSS_HEAT:
+                return "過熱";
+            case UptimeLog.END_POWER_LOSS:
+                return "突然の電源断";
+            case UptimeLog.END_DAILY:
+                return "毎日05:00";
+            case APP_UPDATED:
+                return "アプリの更新";
+            case APP_CRASHED:
+                return "アプリの異常終了";
+            case UptimeLog.END_APP_KILLED:
+                return "アプリの強制終了";
+            case UptimeLog.END_STOP:
+                return "アプリの停止";
+            default:
+                return "原因不明の電源オフ";
+        }
+    }
+
+    /** Expected ends that are no news. */
+    static boolean planned(String reason) {
+        return UptimeLog.END_DAILY.equals(reason) || APP_UPDATED.equals(reason);
+    }
+
+    static boolean needsMail(String reason, long offMinutes) {
+        if (planned(reason) || UptimeLog.END_STOP.equals(reason)) return false;
+        return !WHO_APP.equals(who(reason)) || offMinutes >= APP_MAIL_MINUTES;
+    }
+
+    /** @param minutes how long nothing ran, negative when the clock does not tell */
+    static String offText(long minutes) {
+        if (minutes < 0) return "不明";
+        if (minutes < 1) return "1分未満";
+        if (minutes < 60) return "約" + minutes + "分";
+        if (minutes < 24 * 60) return "約" + minutes / 60 + "時間" + minutes % 60 + "分";
+        return "約" + minutes / (24 * 60) + "日" + minutes / 60 % 24 + "時間";
     }
 }

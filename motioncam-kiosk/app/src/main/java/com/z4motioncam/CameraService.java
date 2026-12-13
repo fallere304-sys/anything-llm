@@ -140,12 +140,20 @@ public class CameraService extends Service implements HttpServer.Backend {
             return "";
         }
     }
-    private long menuOpenedAtMs;
+    private final Runnable menuWatch = new Runnable() {
+        @Override
+        public void run() {
+            uptime.keepAlive(snapshot());
+            if (uptime.menuAgoMs() < UptimeLog.MENU_WATCH_MS) main.postDelayed(this, UptimeLog.MENU_STEP_MS);
+        }
+    };
     private final BroadcastReceiver menuReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (!"globalactions".equals(intent.getStringExtra("reason")) || uptime == null) return;
-            menuOpenedAtMs = SystemClock.elapsedRealtime();
+            uptime.powerMenuOpened(snapshot()); // first: if the button stays held, seconds are left
+            main.removeCallbacks(menuWatch);
+            main.postDelayed(menuWatch, UptimeLog.MENU_STEP_MS);
             uptime.event("電源メニューが開かれました（電源ボタンの長押し）");
         }
     };
@@ -427,6 +435,48 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
     };
 
+    private int stopMailTick;
+    private static final String PREF_STOP_SUBJECT = "stop_mail_subject";
+    private static final String PREF_STOP_TEXT = "stop_mail_text";
+    private static final String PREF_STOP_QUEUED = "stop_mail_queued";
+    /** End time of the session already considered for a mail. */
+    private static final String PREF_STOP_SEEN = "stop_mail_seen";
+    private static final long STOP_MAIL_GIVE_UP_MS = 24 * 3600_000L;
+
+    /** A stop worth telling about is kept until the mail has gone, over restarts too. */
+    private void queueStopMail() {
+        SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        UptimeLog.Stop s = uptime.previousStop();
+        if (s == null || s.endMs == p.getLong(PREF_STOP_SEEN, 0)) return;
+        SharedPreferences.Editor e = p.edit().putLong(PREF_STOP_SEEN, s.endMs);
+        if (EndReason.needsMail(s.reason, s.offMinutes) && mailConfigured(p)) {
+            e.putString(PREF_STOP_SUBJECT, EndReason.WHO_YES.equals(EndReason.who(s.reason))
+                            ? "人が端末を操作して電源を切った可能性があります" : "見守りが止まっていました")
+                    .putString(PREF_STOP_TEXT, s.text(ServerClock.format("M/d HH:mm", s.endMs))
+                            + "\nアプリはいま再び起動しています。")
+                    .putLong(PREF_STOP_QUEUED, ServerClock.APP.now());
+        }
+        e.apply();
+    }
+
+    private void sendStopMail() {
+        final SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
+        String text = p.getString(PREF_STOP_TEXT, "");
+        if (text.isEmpty() || !mailConfigured(p)) return;
+        if (ServerClock.APP.now() - p.getLong(PREF_STOP_QUEUED, 0) > STOP_MAIL_GIVE_UP_MS) {
+            p.edit().remove(PREF_STOP_TEXT).apply();
+            uptime.event("停止を知らせる警告メールは、24時間送れなかったのでやめました");
+            return;
+        }
+        // Retried every few minutes: only the first failure goes into the journal.
+        mail(p.getString(PREF_STOP_SUBJECT, ""), text, stopMailTick <= 1, new Runnable() {
+            @Override
+            public void run() {
+                p.edit().remove(PREF_STOP_TEXT).apply();
+            }
+        });
+    }
+
     private final Runnable heartbeat = new Runnable() {
         @Override
         public void run() {
@@ -439,6 +489,8 @@ public class CameraService extends Service implements HttpServer.Backend {
             }
             String low = alerts.lowBattery(batteryPct);
             if (low != null) alert("low", "電池が少なくなっています", low);
+            // A minute after the start (the network is often not up before), then every 5 minutes.
+            if (stopMailTick++ % 5 == 0) sendStopMail();
             main.postDelayed(this, UptimeLog.BEAT_MS);
         }
     };
@@ -448,8 +500,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void onReceive(Context context, Intent intent) {
             // The OS announces a normal shutdown / reboot (also its low-battery and overheat ones).
             UptimeLog.Snapshot now = snapshot();
-            long menuAgo = menuOpenedAtMs == 0 ? -1 : SystemClock.elapsedRealtime() - menuOpenedAtMs;
-            uptime.end(EndReason.onShutdownNotice(now, menuAgo), now);
+            uptime.end(EndReason.onShutdownNotice(now, uptime.menuAgoMs()), now);
             saveTime();
         }
     };
@@ -529,6 +580,11 @@ public class CameraService extends Service implements HttpServer.Backend {
             public long sinceBootMs() {
                 return SystemClock.elapsedRealtime();
             }
+
+            @Override
+            public String bootId() {
+                return CameraService.bootId();
+            }
         });
         policy = new MonitorPolicy(loadPolicyConfig());
         savedPolicyState = prefs.getString(PREF_POLICY, "");
@@ -550,9 +606,11 @@ public class CameraService extends Service implements HttpServer.Backend {
         clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
 
         int version = versionCode();
-        int lastVersion = prefs.getInt("uptime_version", version);
+        // Not stored yet: any session still open was written by an older version.
+        int lastVersion = prefs.getInt("uptime_version", -1);
         prefs.edit().putInt("uptime_version", version).apply();
         uptime.begin(snapshot(), version != lastVersion, App.takeCrashed(this));
+        queueStopMail();
         // Sent by the system when it shows the power menu (long press of the power button).
         registerReceiver(menuReceiver, new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
         if (offCancelled) uptime.event(StartNotice.cancelledText(offCancelledAt));
@@ -984,12 +1042,22 @@ public class CameraService extends Service implements HttpServer.Backend {
     }
 
     /** TLS for the DuckDNS update: Android 5-7 lack some current root CAs, so bundled ones are added. */
-    /** Mails a warning when a destination is set up; never blocks the caller. */
+    private static boolean mailConfigured(SharedPreferences p) {
+        return Notifier.validUrl(p.getString("notify_url", "")) && !p.getString("notify_secret", "").isEmpty();
+    }
+
+    /** Mails a warning when a destination is set up, at most one of a kind per hour. */
     private void alert(String kind, String subject, String text) {
+        if (!mailConfigured(PreferenceManager.getDefaultSharedPreferences(this))
+                || !alerts.allow(kind, SystemClock.elapsedRealtime())) return;
+        mail(subject, text, true, null);
+    }
+
+    /** Never blocks the caller; {@code sent} runs (on the sending thread) only when it worked. */
+    private void mail(String subject, String text, final boolean logFailure, final Runnable sent) {
         SharedPreferences p = PreferenceManager.getDefaultSharedPreferences(this);
         final String url = p.getString("notify_url", "");
         final String secret = p.getString("notify_secret", "");
-        if (!Notifier.validUrl(url) || secret.isEmpty() || !alerts.allow(kind, SystemClock.elapsedRealtime())) return;
         final String title = Build.MODEL + ": " + subject;
         final String body = text + "\n\n端末: " + Build.MODEL + "\n時刻: "
                 + ServerClock.format("M/d HH:mm", ServerClock.APP.now()) + "（日本時間）"
@@ -1001,9 +1069,10 @@ public class CameraService extends Service implements HttpServer.Backend {
             public void run() {
                 try {
                     Notifier.send(url, secret, title, body, tls);
+                    if (sent != null) sent.run();
                 } catch (IOException | RuntimeException e) {
                     UptimeLog u = uptime;
-                    if (u != null) u.event("警告メールを送れませんでした（" + e.getClass().getSimpleName() + "）");
+                    if (u != null && logFailure) u.event("警告メールを送れませんでした（" + e.getClass().getSimpleName() + "）");
                 }
             }
         }.start();
@@ -1097,6 +1166,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (settings.viewerEnabled()) {
             sb.append("ビューア: ").append(url()).append("viewer/").append(settings.cameraEnabled() ? "（カメラ＋ビューア）" : "（ビューア専用）").append('\n');
         }
+        UptimeLog.Stop stop = uptime.lastUnplannedStop();
+        if (stop != null) sb.append(stop.text(ServerClock.format("M/d HH:mm", stop.endMs))).append('\n');
         if (!settings.cameraEnabled()) {
             sb.append("ビューア専用モード: 撮影・動体検知は行いません（画面は消灯して構いません）\n");
             RemoteAccess vr = remote;
@@ -1210,6 +1281,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         // "since" changes with every start of the app: an open page then reconnects its live picture.
         sb.append(",\"since\":").append(uptime.startWallMs()).append(",\"dailyRestart\":").append(uptime.lastDailyRestartMs());
         sb.append(",\"offCancelled\":").append(offCancelledShown());
+        UptimeLog.Stop stop = uptime.lastUnplannedStop();
+        sb.append(",\"lastStop\":").append(stop == null ? "null" : stop.json());
         return sb.toString();
     }
 

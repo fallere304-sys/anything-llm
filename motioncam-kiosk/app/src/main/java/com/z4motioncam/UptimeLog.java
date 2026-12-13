@@ -31,6 +31,12 @@ final class UptimeLog {
     static final String END_DAILY = "毎日05:00の自動再起動（正常な動作です）";
 
     static final long BEAT_MS = 60_000L;
+    /**
+     * After the power menu came up, "still alive" is written every {@link #MENU_STEP_MS} for this long:
+     * a phone forced off by the held button is gone within that time.
+     */
+    static final long MENU_WATCH_MS = 30_000L;
+    static final long MENU_STEP_MS = 5_000L;
     private static final int SAMPLE_EVERY_BEATS = 5;
     private static final int MAX_SAMPLES = 7 * 24 * 12;
     private static final int MAX_SESSIONS = 200;
@@ -43,6 +49,39 @@ final class UptimeLog {
 
         /** Monotonic time since the phone booted (SystemClock.elapsedRealtime). */
         long sinceBootMs();
+
+        /** Differs after every restart of the phone; empty when the system does not tell. */
+        String bootId();
+    }
+
+    /** A finished session, as far as the screens and the mail need it. */
+    static final class Stop {
+        final long endMs;
+        final String reason;
+        /** Until the next start of the app, -1 when the clock does not tell. */
+        final long offMinutes;
+
+        Stop(long endMs, String reason, long offMinutes) {
+            this.endMs = endMs;
+            this.reason = reason;
+            this.offMinutes = offMinutes;
+        }
+
+        private String jsonFields() {
+            return "\"who\":" + HttpServer.jsonString(EndReason.who(reason))
+                    + ",\"cause\":" + HttpServer.jsonString(EndReason.cause(reason))
+                    + ",\"off\":" + HttpServer.jsonString(EndReason.offText(offMinutes));
+        }
+
+        String json() {
+            return "{\"at\":" + endMs + "," + jsonFields() + "}";
+        }
+
+        /** Two short lines for the device screen and the mail. */
+        String text(String endTime) {
+            return "前回の停止 " + endTime + "（停止していた時間 " + EndReason.offText(offMinutes) + "）\n"
+                    + "人が端末を操作して切った？ " + EndReason.who(reason) + "・" + EndReason.cause(reason);
+        }
     }
 
     /** Battery / load state at a heartbeat. */
@@ -94,6 +133,10 @@ final class UptimeLog {
     private int beats;
     private boolean open;
     private long lastDailyWall;
+    /** Time since boot when the power menu last came up in this session, -1 when it did not. */
+    private long menuBoot = -1;
+    private Stop previous;
+    private Stop lastUnplanned;
 
     UptimeLog(File dir, Clock clock) {
         //noinspection ResultOfMethodCallIgnored
@@ -124,9 +167,13 @@ final class UptimeLog {
                 long prevStartBoot = parseLong(f[1]);
                 long lastWall = parseLong(f[2]);
                 long lastBoot = parseLong(f[3]);
-                // The since-boot counter only goes back when the phone itself restarted.
-                String reason = clock.sinceBootMs() < lastBoot
-                        ? EndReason.afterSilentStop(Snapshot.from(f, 4)) : EndReason.appStopped(updated, crashed);
+                String prevBootId = f.length > 12 ? f[12] : "";
+                // Without boot ids: the since-boot counter only goes back when the phone itself restarted.
+                boolean rebooted = prevBootId.isEmpty() || clock.bootId().isEmpty()
+                        ? clock.sinceBootMs() < lastBoot : !prevBootId.equals(clock.bootId());
+                String reason = rebooted
+                        ? EndReason.afterSilentStop(Snapshot.from(f, 4), f.length > 11 && "1".equals(f[11]))
+                        : EndReason.appStopped(updated, crashed);
                 appendSession(prevStartWall, lastWall, (lastBoot - prevStartBoot) / 60_000L, reason,
                         Snapshot.from(f, 4));
             }
@@ -135,15 +182,57 @@ final class UptimeLog {
         startBoot = clock.sinceBootMs();
         beats = 0;
         open = true;
+        menuBoot = -1;
         writeCurrent(now);
         trim(samples, MAX_SAMPLES);
         trim(sessions, MAX_SESSIONS);
         trim(events, MAX_EVENTS);
         lastDailyWall = 0;
-        for (String line : readLines(sessions)) {
-            String[] f = line.split("\t", -1);
-            if (f.length >= 4 && END_DAILY.equals(f[3])) lastDailyWall = parseLong(f[1]);
+        previous = null;
+        lastUnplanned = null;
+        List<String> ses = readLines(sessions);
+        for (int i = 0; i < ses.size(); i++) {
+            String[] f = ses.get(i).split("\t", -1);
+            if (f.length < 4) continue;
+            if (END_DAILY.equals(f[3])) lastDailyWall = parseLong(f[1]);
+            previous = stop(ses, i);
+            if (!EndReason.planned(f[3])) lastUnplanned = previous;
         }
+    }
+
+    /** Line {@code i} of the sessions; nothing ran from its end until the next one (or this one) started. */
+    private Stop stop(List<String> ses, int i) {
+        String[] f = ses.get(i).split("\t", -1);
+        long end = parseLong(f[1]);
+        long next = i + 1 < ses.size() ? parseLong(ses.get(i + 1).split("\t", -1)[0]) : startWall;
+        return new Stop(end, f[3], next >= end ? (next - end) / 60_000L : -1);
+    }
+
+    /** How the session before this one ended, null when there is none. */
+    synchronized Stop previousStop() {
+        return previous;
+    }
+
+    /** The latest end that was not a planned restart, null when there is none. */
+    synchronized Stop lastUnplannedStop() {
+        return lastUnplanned;
+    }
+
+    /** The power menu came up: written at once, the power may go within seconds. */
+    synchronized void powerMenuOpened(Snapshot now) {
+        if (!open) return;
+        menuBoot = clock.sinceBootMs();
+        writeCurrent(now);
+    }
+
+    /** An extra "still alive" record, without counting as a heartbeat. */
+    synchronized void keepAlive(Snapshot now) {
+        if (open) writeCurrent(now);
+    }
+
+    /** Time since the power menu came up, -1 when it did not in this session. */
+    synchronized long menuAgoMs() {
+        return menuBoot < 0 ? -1 : clock.sinceBootMs() - menuBoot;
     }
 
     /** When the last daily restart happened (server time), 0 when the records have none. */
@@ -196,7 +285,8 @@ final class UptimeLog {
             first = false;
             sb.append("{\"start\":").append(parseLong(f[0])).append(",\"end\":").append(parseLong(f[1]))
                     .append(",\"minutes\":").append(parseLong(f[2])).append(",\"reason\":")
-                    .append(HttpServer.jsonString(f[3])).append(",\"last\":").append(Snapshot.from(f, 4).json())
+                    .append(HttpServer.jsonString(f[3])).append(',').append(stop(ses, i).jsonFields())
+                    .append(",\"planned\":").append(EndReason.planned(f[3])).append(",\"last\":").append(Snapshot.from(f, 4).json())
                     .append('}');
         }
         sb.append("],\"samples\":[");
@@ -228,8 +318,10 @@ final class UptimeLog {
     // ---- files ----
 
     private void writeCurrent(Snapshot now) {
+        boolean menuJustOpened = menuBoot >= 0 && clock.sinceBootMs() - menuBoot < MENU_WATCH_MS;
         String line = join(new String[] {String.valueOf(startWall), String.valueOf(startBoot),
-                String.valueOf(clock.wallMs()), String.valueOf(clock.sinceBootMs())}, now.fields());
+                String.valueOf(clock.wallMs()), String.valueOf(clock.sinceBootMs())}, now.fields())
+                + "\t" + (menuJustOpened ? "1" : "0") + "\t" + clean(clock.bootId());
         File tmp = new File(current.getPath() + ".tmp");
         try {
             OutputStream out = new FileOutputStream(tmp);
