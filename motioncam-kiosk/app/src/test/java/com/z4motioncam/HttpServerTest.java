@@ -595,4 +595,25 @@ public class HttpServerTest {
             }
         }
     }
+
+    /** A page on a foreign name, re-pointed at this device, must get nothing from the LAN server. */
+    @Test(timeout = 10_000)
+    public void aForeignHostNameIsRefusedWithoutAPassword() throws Exception {
+        assertTrue(statusFor("evil.example.com").contains(" 403 "));
+        assertTrue(statusFor("evil.example.com:8080").contains(" 403 "));
+        assertTrue(statusFor("192.168.1.20:8080").contains(" 200 "));
+        assertTrue(statusFor("camera.local").contains(" 200 "));
+        server.setHosts("cam.example.org", "mycam");
+        assertTrue(statusFor("cam.example.org:8080").contains(" 200 "));
+        assertTrue(statusFor("mycam.duckdns.org").contains(" 200 "));
+    }
+
+    private String statusFor(String host) throws IOException {
+        try (java.net.Socket s = new java.net.Socket("127.0.0.1", server.port())) {
+            s.getOutputStream().write(("GET /api/recordings HTTP/1.0\r\nHost: " + host + "\r\n\r\n")
+                    .getBytes(StandardCharsets.UTF_8));
+            return new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                    StandardCharsets.UTF_8)).readLine();
+        }
+    }
 }

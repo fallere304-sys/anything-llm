@@ -890,6 +890,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         viewer = null;
         if (http != null) http.setViewer(null);
         if (old != null) old.close();
+        if (http != null) http.setHosts(s.externalHost, s.ddnsDomain);
         if (!s.viewerEnabled()) return;
         ViewerHandler.Config c = new ViewerHandler.Config();
         c.cams = ViewerCameras.parse(s.viewerCameras, s.port).cams;

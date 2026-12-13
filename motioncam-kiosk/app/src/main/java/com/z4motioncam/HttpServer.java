@@ -120,6 +120,9 @@ final class HttpServer {
     private final boolean requirePassword;
     private final AuthLimiter limiter = new AuthLimiter(MAX_AUTH_FAILURES, AUTH_WINDOW_MS, AUTH_BLOCK_MS, AuthLimiter.SYSTEM);
     private volatile ViewerHandler viewer;
+    /** The app's own names, accepted as Host besides addresses and local names (see {@link #setHosts}). */
+    private volatile String externalHost = "";
+    private volatile String ddnsDomain = "";
     /** Per server: an address made on the home network is worth nothing on the Internet-facing one. */
     private final LiveTickets tickets = new LiveTickets(LiveTickets.MONOTONIC);
     private int segmentSends;
@@ -140,6 +143,12 @@ final class HttpServer {
         this.factory = factory;
         this.localOnly = localOnly;
         this.requirePassword = requirePassword;
+    }
+
+    /** The configured external host and DuckDNS name ("" when not set). */
+    void setHosts(String externalHost, String ddnsDomain) {
+        this.externalHost = externalHost;
+        this.ddnsDomain = ddnsDomain;
     }
 
     /** Serves the viewer under /viewer/ (null = not served). */
@@ -271,6 +280,17 @@ final class HttpServer {
         boolean head = "HEAD".equals(req.method);
         Matcher live = LIVE_PATH.matcher(req.path);
         boolean isLive = (head || "GET".equals(req.method)) && live.matches();
+        // Without a password, a web page whose name was re-pointed at this device could use the
+        // browser of someone at home to watch and to change settings (DNS rebinding). A browser
+        // always sends Host; other programs may leave it out.
+        String host = req.headers.get("host");
+        ViewerHandler own = viewer;
+        if (!requirePassword && host != null && !(own != null && own.handles(req.path)) // checks itself
+                && !ViewerAccess.hostOk(host, externalHost, ddnsDomain)) {
+            writeSimple(out, 403, "text/plain; charset=utf-8",
+                    "このアドレス名では開けません。端末のIPアドレスで開いてください\n".getBytes(UTF8), head);
+            return;
+        }
         if (requirePassword) {
             String pw = backend.password();
             if (pw == null || pw.isEmpty()) {
