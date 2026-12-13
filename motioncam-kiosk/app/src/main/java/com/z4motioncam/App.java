@@ -23,9 +23,22 @@ public class App extends Application {
                 PreferenceManager.getDefaultSharedPreferences(c).getLong(PREF_DAILY_AT, 0));
     }
 
+    /** The switch screen shown this soon after the app started goes straight on to monitoring. */
+    static final long START_HANDOVER_MS = 2 * 60_000L;
+    private static long startedAtMs;
+    private static boolean handedOver;
+
+    /** True once, shortly after the app started (the kiosk home screen at power on). */
+    static boolean takeStartHandover() {
+        boolean first = !handedOver && SystemClock.elapsedRealtime() - startedAtMs < START_HANDOVER_MS;
+        handedOver = true;
+        return first;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        startedAtMs = SystemClock.elapsedRealtime();
         final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override

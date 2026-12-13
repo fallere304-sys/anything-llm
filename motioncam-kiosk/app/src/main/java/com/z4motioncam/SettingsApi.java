@@ -50,7 +50,7 @@ final class SettingsApi {
                 {R.string.pref_cat_power, new String[] {"low_batt_pause", "low_batt_resume", "quiet_enabled", "quiet_start",
                         "quiet_end", "quiet_keep_pct"}},
                 {R.string.pref_cat_update, new String[] {"update_auto", "update_url", "update_sha256"}},
-                {R.string.pref_cat_system, new String[] {"autostart", "keep_front", "screen_off"}},
+                {R.string.pref_cat_system, new String[] {"keep_front", "screen_off"}},
                 {R.string.pref_cat_notify, new String[] {"notify_url", "notify_secret"}},
         };
         StringBuilder sb = new StringBuilder("{\"groups\":[");
@@ -144,7 +144,7 @@ final class SettingsApi {
             case "viewer_cameras": return R.string.pref_viewer_cameras;
             case "viewer_tz_min": return R.string.pref_viewer_tz;
             case "viewer_poll_sec": return R.string.pref_viewer_poll;
-            default: return R.string.pref_autostart;
+            default: throw new IllegalArgumentException(key);
         }
     }
 

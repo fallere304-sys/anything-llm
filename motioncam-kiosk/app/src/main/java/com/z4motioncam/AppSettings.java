@@ -26,7 +26,6 @@ final class AppSettings {
     final long minFreeBytes;
     final int port;
     final String password;
-    final boolean autostart;
     /** Bring the app back to the front, screen on and dark, when it is hidden or the screen sleeps. */
     final boolean keepFront;
     /** Switch the panel off (not only dim it) 30 s after the last touch. */
@@ -72,7 +71,6 @@ final class AppSettings {
         port = clamp(parseInt(p.getString("port", "8080"), 8080), 1024, 65535);
         password = PasswordHash.isHashed(p.getString("password", "")) || p.getString("password", "").isEmpty()
                 ? p.getString("password", "") : migratePassword(p);
-        autostart = p.getBoolean("autostart", true);
         keepFront = p.getBoolean("keep_front", true);
         screenOff = p.getBoolean("screen_off", false);
         remoteEnabled = p.getBoolean("remote_enabled", false);
@@ -178,7 +176,7 @@ final class AppSettings {
                 && postRecordSec == s.postRecordSec
                 && segmentMin == s.segmentMin && timestamp == s.timestamp && useSdCard == s.useSdCard
                 && minFreeBytes == s.minFreeBytes && port == s.port
-                && password.equals(s.password) && autostart == s.autostart && keepFront == s.keepFront && screenOff == s.screenOff
+                && password.equals(s.password) && keepFront == s.keepFront && screenOff == s.screenOff
                 && remoteEnabled == s.remoteEnabled && remotePort == s.remotePort && upnp == s.upnp
                 && ddnsDomain.equals(s.ddnsDomain) && ddnsToken.equals(s.ddnsToken)
                 && externalHost.equals(s.externalHost) && acme == s.acme

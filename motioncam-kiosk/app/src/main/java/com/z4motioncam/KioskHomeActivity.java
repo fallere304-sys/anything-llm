@@ -97,7 +97,7 @@ public class KioskHomeActivity extends Activity {
     protected void onResume() {
         super.onResume();
         Kiosk.enterIfNeeded(this);
-        boolean handOver = afterRestart && App.afterDailyRestart(this); // not when first shown much later
+        boolean handOver = App.takeStartHandover(); // power on, app start: monitoring, not this screen
         afterRestart = false;
         if (handOver) {
             toDarkCamera.run();

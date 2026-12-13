@@ -482,7 +482,10 @@ public class CameraService extends Service implements HttpServer.Backend {
         // The state the decision depends on must exist before the first settings / battery callback.
         settingsApi = new SettingsApi(this);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
-        monitoring = prefs.getBoolean(PREF_MONITORING, true);
+        // Every start (power on, app opened, crash, daily restart, update) goes to monitoring. Heat,
+        // low battery and sleep time stay in force: they are separate reasons (MonitorPolicy).
+        monitoring = true;
+        prefs.edit().putBoolean(PREF_MONITORING, true).apply();
         // First: nothing may record or journal before the clock is back.
         ServerClock.APP.restore(prefs.getString(PREF_TIME, null), bootId());
         uptime = new UptimeLog(new File(getFilesDir(), "uptime"), new UptimeLog.Clock() {
