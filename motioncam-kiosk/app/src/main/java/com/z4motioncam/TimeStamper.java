@@ -107,11 +107,12 @@ final class TimeStamper {
         }
     }
 
-    /** Draws the time {@code wallMs} (device time zone) into {@code yuv}. */
+    /** Draws the time {@code wallMs} (Japan time) into {@code yuv}. */
     void stamp(byte[] yuv, long wallMs) {
         long second = wallMs / 1000L; // Math.floorDiv needs API 24; the clock is never negative here
         if (second != shownSecond) {
             shownSecond = second;
+            format.setTimeZone(ServerClock.JST);
             render(format.format(new Date(second * 1000L)));
         }
         for (int i = 0; i < lumaIndex.length; i++) yuv[lumaIndex[i]] = pixels[i];

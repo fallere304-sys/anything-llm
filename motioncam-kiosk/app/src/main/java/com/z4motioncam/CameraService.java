@@ -72,6 +72,31 @@ public class CameraService extends Service implements HttpServer.Backend {
     private boolean wasVisible = true;
     private final DrainWatch drainWatch = new DrainWatch();
     private final Alerts alerts = new Alerts();
+    private static final long TIME_SYNC_MS = 6 * 60 * 60_000L;
+    private static final long TIME_RETRY_MS = 5 * 60_000L;
+    private final Runnable timeSync = new Runnable() {
+        @Override
+        public void run() {
+            main.removeCallbacks(this);
+            main.postDelayed(this, ServerClock.APP.synced() ? TIME_SYNC_MS : TIME_RETRY_MS);
+            new Thread("time-sync") {
+                @Override
+                public void run() {
+                    syncTime();
+                }
+            }.start();
+        }
+    };
+
+    /** Learns the server's time and keeps the difference for the next start. */
+    private void syncTime() {
+        boolean first = !ServerClock.APP.synced();
+        if (!ServerClock.APP.sync(ServerClock.SERVERS, 123, 5_000)) return;
+        long delta = ServerClock.APP.deltaMs();
+        PreferenceManager.getDefaultSharedPreferences(this).edit().putLong("server_time_delta", delta).apply();
+        UptimeLog u = uptime;
+        if (first && u != null) u.event("サーバー時刻に合わせました（端末の時計との差 " + delta / 1000 + " 秒）");
+    }
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
 
@@ -364,6 +389,7 @@ public class CameraService extends Service implements HttpServer.Backend {
             // The global IP may have changed after a reconnect: re-check mapping and DDNS.
             RemoteAccess r = remote;
             if (r != null) r.refreshSoon();
+            if (!ServerClock.APP.synced()) main.post(timeSync);
         }
     };
 
@@ -445,6 +471,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         uptime.begin(snapshot());
         registerReceiver(shutdownReceiver, new IntentFilter(Intent.ACTION_SHUTDOWN));
         registerReceiver(installReceiver, new IntentFilter(SilentInstall.ACTION));
+        ServerClock.APP.restore(PreferenceManager.getDefaultSharedPreferences(this).getLong("server_time_delta", 0));
+        main.post(timeSync);
         applyPolicy();
         main.postDelayed(heartbeat, UptimeLog.BEAT_MS);
         main.postDelayed(frontCheck, FRONT_CHECK_MS);

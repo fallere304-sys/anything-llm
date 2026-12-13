@@ -382,7 +382,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             }
             if (motion) {
                 lastMotionMs = now;
-                lastMotionWallMs = System.currentTimeMillis();
+                lastMotionWallMs = ServerClock.APP.now();
                 if (person != null) gate.onMotion(now); // person mode: motion only opens the gate
                 else if (!recorder.isRecording()) startRecording(now);
             }
@@ -414,7 +414,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
                 // Small tolerance so camera timing jitter does not halve the frame rate.
                 if (recorder.isRecording() && now - lastEncodeMs >= frameInterval - 15) {
                     lastEncodeMs = now;
-                    recorder.encode(frame, (now - recorder.startedAtMs()) * 1000L, System.currentTimeMillis());
+                    recorder.encode(frame, (now - recorder.startedAtMs()) * 1000L, ServerClock.APP.now());
                 }
             }
         }
@@ -459,7 +459,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         gate.onResult(now, r.person, recorder.isRecording());
         if (r.person) {
             lastPersonSeenMs = now;
-            lastPersonWallMs = System.currentTimeMillis();
+            lastPersonWallMs = ServerClock.APP.now();
             personBasis = r.basis;
         }
         if (!recorder.isRecording() && gate.shouldStart(now)) {
@@ -523,7 +523,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         }
         storageFull = false;
         try {
-            File part = store.newPartFile(System.currentTimeMillis());
+            File part = store.newPartFile(ServerClock.APP.now());
             recorder.start(part, now);
             lastEncodeMs = 0;
             recording = true;
@@ -538,6 +538,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         if (recorder != null && recorder.isRecording()) {
             File f = recorder.stop();
             Log.i(TAG, "recording finished " + (f == null ? "(empty)" : f.getName()));
+            if (f != null && !f.setLastModified(ServerClock.APP.now())) Log.w(TAG, "cannot set the file time");
             store.requestThumb(f); // thumbnail for the recordings list, made in the background
         }
         recording = false;

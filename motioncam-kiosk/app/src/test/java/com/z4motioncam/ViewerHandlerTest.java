@@ -87,7 +87,7 @@ public class ViewerHandlerTest {
     private Cam newCam(String sub, long... agesMs) throws IOException {
         final Cam c = new Cam();
         File dir = tmp.newFolder(sub);
-        TimeZone tz = sub.equals("remote") ? ViewerNames.fixedZone(540) : TimeZone.getDefault();
+        TimeZone tz = sub.equals("remote") ? ViewerNames.fixedZone(540) : ServerClock.JST;
         long now = System.currentTimeMillis();
         for (long age : agesMs) {
             FileOutputStream o = new FileOutputStream(new File(dir, name(now - age, tz)));

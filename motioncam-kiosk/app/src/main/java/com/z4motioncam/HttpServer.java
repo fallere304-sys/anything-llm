@@ -471,7 +471,9 @@ final class HttpServer {
                     "選択したファイルの合計が大きすぎます（3.9GBまで）\n".getBytes(UTF8), false);
             return;
         }
-        String zipName = "z4motioncam_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
+        SimpleDateFormat zipTime = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
+        zipTime.setTimeZone(ServerClock.JST);
+        String zipName = "z4motioncam_" + zipTime.format(new Date(ServerClock.APP.now())) + ".zip";
         out.write(("HTTP/1.0 200 OK\r\nContent-Type: application/zip\r\n"
                 + "Content-Disposition: attachment; filename=\"" + zipName + "\"\r\n"
                 + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n").getBytes(UTF8));

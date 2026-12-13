@@ -157,7 +157,9 @@ final class RecordingStore {
 
     /** New in-progress file for a segment starting now. */
     File newPartFile(long nowMs) {
-        String base = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date(nowMs));
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US);
+        fmt.setTimeZone(ServerClock.JST);
+        String base = fmt.format(new Date(nowMs));
         String name = base + ".mp4";
         for (int i = 1; new File(dir, name).exists() || new File(dir, name + PART).exists(); i++) {
             name = base + "_" + i + ".mp4";

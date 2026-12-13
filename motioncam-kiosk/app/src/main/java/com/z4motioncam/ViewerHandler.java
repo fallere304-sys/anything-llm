@@ -280,7 +280,7 @@ final class ViewerHandler {
     // ---------- state and timeline ----------
 
     private String stateJson(InetAddress client) {
-        long now = System.currentTimeMillis();
+        long now = ServerClock.APP.now();
         StringBuilder sb = new StringBuilder("{\"now\":").append(now).append(",\"version\":").append(index.version()).append(",\"cameras\":[");
         int recsTotal = 0;
         for (int i = 0; i < cfg.cams.size(); i++) {
@@ -344,7 +344,7 @@ final class ViewerHandler {
         if (ids.isEmpty()) {
             for (ViewerCameras.Cam c : cfg.cams) ids.add(c.id);
         }
-        sendJson(out, 200, ViewerTimeline.json(index, ids, from, to, System.currentTimeMillis()));
+        sendJson(out, 200, ViewerTimeline.json(index, ids, from, to, ServerClock.APP.now()));
     }
 
     // ---------- index refresh (only while a page asks) ----------
@@ -393,7 +393,7 @@ final class ViewerHandler {
         try {
             index.setStatus(c.id, l.statusJson(), now);
             if (force || now - index.recsAt(c.id) >= cfg.pollSec * 1000L * slowdown()) {
-                TimeZone tz = c.self() ? TimeZone.getDefault() : ViewerNames.fixedZone(cfg.cameraTzMinutes);
+                TimeZone tz = c.self() ? ServerClock.JST : ViewerNames.fixedZone(cfg.cameraTzMinutes);
                 index.setRecordings(c.id, ViewerIndex.parseRecordings(l.recordingsJson(), tz), now);
             }
             return true;
