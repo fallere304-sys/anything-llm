@@ -146,6 +146,16 @@ public class ServerClockTest {
         assertFalse(c.statusLine().contains("未確認"));
     }
 
+    /** An answer is kept as "server time at monotonic 0"; the status must still say when it came. */
+    @Test
+    public void statusTellsWhenTheAnswerCameNotWhenThePhoneStarted() {
+        Fake f = new Fake();
+        f.elapsed = 100 * HOUR;
+        ServerClock c = new ServerClock(f);
+        c.set(SERVER - f.elapsed, 0);
+        assertEquals(SERVER, c.syncedAtMs());
+    }
+
     @Test
     public void retriesBackOffUpToAnHourAndAnAnswerWaitsSixHours() {
         assertEquals(6 * 3600_000L, ServerClock.nextSyncDelayMs(0));

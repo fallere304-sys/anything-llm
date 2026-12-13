@@ -196,7 +196,7 @@ final class ServerClock {
     /** {@code serverMs} was the server's time when the monotonic clock showed {@code atElapsedMs}. */
     synchronized void set(long serverMs, long atElapsedMs) {
         baseMs = serverMs - atElapsedMs;
-        syncedAtMs = serverMs;
+        syncedAtMs = ticker.elapsedMs() + baseMs; // not serverMs: that one belongs to atElapsedMs
         counting = true;
         synced = true;
         trusted = true;
