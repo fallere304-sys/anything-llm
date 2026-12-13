@@ -18,6 +18,9 @@ final class FrameHub {
     /** A snapshot request keeps frames flowing for this long. */
     private static final long REQUEST_HOLD_MS = 2_000L;
 
+    /** The same live picture as video, for players that need it (iPhone picture-in-picture). */
+    final LiveHls hls = new LiveHls();
+
     private byte[] jpeg;
     private long seq;
     private int clients;
@@ -69,10 +72,12 @@ final class FrameHub {
     /** Drops the cached frame (e.g. when the camera stops) so viewers do not see a frozen image. */
     synchronized void clear() {
         jpeg = null;
+        hls.reset();
     }
 
     synchronized void close() {
         closed = true;
+        hls.close();
         notifyAll();
     }
 }

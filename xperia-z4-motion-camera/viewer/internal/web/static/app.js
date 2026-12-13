@@ -143,7 +143,7 @@
     S.cams.forEach((c, i) => {
       const p = { id: c.id, color: COLORS[i % COLORS.length], active: 0, loaded: [null, null], ready: [false, false], err: [0, 0], mode: '', liveOn: false, rot: 0 };
       p.v = [0, 1].map((k) => {
-        const v = h('video', { muted: true, playsinline: true, preload: 'auto' });
+        const v = h('video', { muted: true, playsinline: true, preload: 'auto', disablepictureinpicture: true });
         v.muted = true; v.playsInline = true; v.hidden = true;
         v.addEventListener('loadedmetadata', () => { p.ready[k] = true; });
         v.addEventListener('error', () => { p.err[k] = performance.now(); p.ready[k] = false; });

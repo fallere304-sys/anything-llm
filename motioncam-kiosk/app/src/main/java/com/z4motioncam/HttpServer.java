@@ -284,6 +284,11 @@ final class HttpServer {
                     recordingsJson(backend.store(), backend.store().list()).getBytes(UTF8), head);
         } else if (path.equals("/snapshot.jpg")) {
             serveSnapshot(out, head);
+        } else if (path.equals("/live/index.m3u8")) {
+            servePlaylist(out, head);
+        } else if (path.startsWith("/live/seg") && path.endsWith(".ts")) {
+            serveSegment(out, path.substring("/live/seg".length(), path.length() - 3),
+                    req.headers.get("range"), head);
         } else if (path.equals("/stream.mjpg")) {
             serveMjpeg(out, head);
         } else if (path.startsWith("/thumb/")) {
@@ -549,6 +554,43 @@ final class HttpServer {
         } else {
             writeSimple(out, 200, "image/jpeg", f.jpeg, head);
         }
+    }
+
+    private static final long PLAYLIST_WAIT_MS = 10_000L;
+
+    private void servePlaylist(OutputStream out, boolean head) throws IOException {
+        String list;
+        try {
+            list = backend.frames().hls.playlist(head ? 0 : PLAYLIST_WAIT_MS);
+        } catch (InterruptedException e) {
+            return;
+        }
+        if (list == null) {
+            writeSimple(out, 503, "text/plain", "camera not ready\n".getBytes(UTF8), head);
+        } else {
+            writeSimple(out, 200, "application/vnd.apple.mpegurl", list.getBytes(UTF8), head);
+        }
+    }
+
+    /** iPhones ask for byte ranges of media, so these are answered. */
+    private void serveSegment(OutputStream out, String number, String range, boolean head) throws IOException {
+        byte[] data = number.matches("[0-9]{1,18}") ? backend.frames().hls.segment(Long.parseLong(number)) : null;
+        if (data == null) {
+            writeSimple(out, 404, "text/plain", "not found\n".getBytes(UTF8), head);
+            return;
+        }
+        long[] r = parseRange(range, data.length);
+        if (r == null) {
+            out.write(("HTTP/1.0 416 Range Not Satisfiable\r\nContent-Range: bytes */" + data.length
+                    + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes(UTF8));
+            return;
+        }
+        int count = (int) (r[1] - r[0] + 1);
+        String status = r[2] == 1 ? "HTTP/1.0 206 Partial Content\r\nContent-Range: bytes " + r[0] + "-" + r[1]
+                + "/" + data.length + "\r\n" : "HTTP/1.0 200 OK\r\n";
+        out.write((status + "Content-Type: video/mp2t\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\n"
+                + "Content-Length: " + count + "\r\nConnection: close\r\n\r\n").getBytes(UTF8));
+        if (!head) out.write(data, (int) r[0], count);
     }
 
     private static final long LIVE_IDLE_END_MS = 20_000L;

@@ -21,6 +21,7 @@
   .view { position: relative; background: #000; border-radius: 8px; overflow: hidden;
           aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center; }
   @supports not (aspect-ratio: 4 / 3) { .view { height: 70vw; max-height: 720px; } }
+  #liveVideo { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
   .view img { max-width: 100%; max-height: 100%; }
   .view img:not([src]) { visibility: hidden; } /* no broken-image icon while the stream is stopped */
   .view .msg { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center;
@@ -131,7 +132,13 @@
       <button id="resume">ライブ再開</button>
     </div>
   </div>
-  <p><button class="secondary" id="toggle">ライブ停止</button></p>
+  <p><button class="secondary" id="toggle">ライブ停止</button>
+    <button type="button" class="secondary hidden" id="videoMode">小窓用の映像にする</button>
+    <button type="button" class="secondary hidden" id="pipStart">小窓にする</button></p>
+  <div id="videoBox" class="hidden">
+    <video id="liveVideo" controls playsinline muted></video>
+    <div class="meta">ピクチャインピクチャ用の映像です。表示まで数秒かかり、実際より5〜10秒ほど遅れます。</div>
+  </div>
 
   <!-- The sticky toolbar stays pinned only while this section is on screen. -->
   <section>
@@ -144,7 +151,7 @@
   </div>
   <div id="clockState" class="meta" role="status"></div>
   <div id="notice" class="meta" role="status"></div>
-  <video id="player" controls playsinline></video>
+  <video id="player" controls playsinline disablepictureinpicture></video>
   <ul id="list"><li class="meta">読み込み中…</li></ul>
   </section>
   <h2>稼働記録</h2>
@@ -273,7 +280,7 @@
   var liveTimer = null, liveOn = false, rotation = 0;
   var monitoringOn = true;
   function startLive() {
-    if (!monitoringOn) return; // camera is off: nothing to stream
+    if (!monitoringOn || videoOn) return; // camera off, or the video view shows it
     live.src = '/stream.mjpg?t=' + new Date().getTime();
     liveOn = true;
     show(paused, false);
@@ -289,6 +296,51 @@
     clearTimeout(liveTimer);
   }
   toggle.onclick = function () { if (liveOn) stopLive(); else startLive(); };
+
+  // ---- live as video (HLS): the only kind of live picture an iPhone can show picture-in-picture ----
+  var video = $('liveVideo'), videoOn = false, videoRetry = null;
+  var videoButton = $('videoMode'), pipButton = $('pipStart');
+  show(videoButton, !!(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl')));
+  function playVideo() {
+    video.src = '/live/index.m3u8?t=' + new Date().getTime();
+    var p = video.play();
+    if (p && p['catch']) p['catch'](function () {});
+  }
+  function setVideo(on) {
+    if (on === videoOn) return;
+    videoOn = on;
+    clearTimeout(videoRetry);
+    show($('videoBox'), on);
+    show(toggle, !on);
+    videoButton.textContent = on ? '通常のライブに戻す' : '小窓用の映像にする';
+    if (on) {
+      stopLive();
+      show(paused, false);
+      playVideo();
+    } else {
+      show(pipButton, false);
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      startLive();
+    }
+  }
+  videoButton.onclick = function () { setVideo(!videoOn); };
+  video.addEventListener('playing', function () {
+    show(pipButton, !!(video.requestPictureInPicture || video.webkitSetPresentationMode));
+  });
+  // The camera restarting (or not ready yet) ends the video: ask again.
+  function retryVideo() {
+    if (!videoOn) return;
+    clearTimeout(videoRetry);
+    videoRetry = setTimeout(function () { if (videoOn) playVideo(); }, 3000);
+  }
+  video.addEventListener('error', retryVideo);
+  video.addEventListener('ended', retryVideo);
+  pipButton.onclick = function () {
+    if (video.webkitSetPresentationMode) video.webkitSetPresentationMode('picture-in-picture');
+    else video.requestPictureInPicture();
+  };
   $('resume').onclick = startLive;
   // Stop streaming when the tab is hidden: the phone only encodes JPEGs while someone watches.
   document.addEventListener('visibilitychange', function () {
@@ -833,6 +885,7 @@
     if (on === monitoringOn) return;
     monitoringOn = on;
     show(offMsg, !on);
+    if (!on) setVideo(false);
     show(toggle.parentNode, on); // "live stop/resume" is meaningless while the camera is off
     if (on) {
       startLive();

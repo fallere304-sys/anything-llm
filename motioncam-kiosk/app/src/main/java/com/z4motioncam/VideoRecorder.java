@@ -252,7 +252,7 @@ final class VideoRecorder {
     }
 
     /** Prefers a hardware AVC encoder that accepts NV12, then I420. */
-    private static String pickEncoder(int[] colorFormatOut) throws IOException {
+    static String pickEncoder(int[] colorFormatOut) throws IOException {
         String fallbackName = null;
         int fallbackFormat = 0;
         for (MediaCodecInfo ci : new MediaCodecList(MediaCodecList.REGULAR_CODECS).getCodecInfos()) {

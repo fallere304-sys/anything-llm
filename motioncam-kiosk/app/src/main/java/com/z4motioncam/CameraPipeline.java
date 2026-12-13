@@ -12,6 +12,7 @@ import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.util.List;
 
 /**
@@ -90,6 +91,10 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
     private volatile ThermalPolicy.Level level = ThermalPolicy.Level.NORMAL;
     private long lastAnalyzeMs;
     private long lastLiveMs;
+    private static final long LIVE_RETRY_MS = 60_000L;
+    private LiveEncoder liveEncoder;
+    private long lastVideoMs;
+    private long liveRetryMs;
     private long lastEncodeMs;
     private long lastStorageCheckMs;
     private long lastFrameMs;
@@ -310,6 +315,7 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
 
     private void close() {
         stopRecording();
+        closeLive();
         if (person != null) {
             person.close();
             person = null;
@@ -419,6 +425,10 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             }
         }
 
+        boolean video = hub.hls.isWanted();
+        if (video) feedLive(frame, now, l);
+        else closeLive();
+
         boolean wanted = hub.isWanted(System.currentTimeMillis());
         if (wanted && now - lastLiveMs >= ThermalPolicy.liveIntervalMs(l)) {
             lastLiveMs = now;
@@ -433,7 +443,39 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
             hub.publish(jpegBuf.toByteArray());
         }
 
-        updateSensorRate(wanted || recorder.isRecording(), l, now);
+        updateSensorRate(wanted || video || recorder.isRecording(), l, now);
+    }
+
+    /** Encodes the live picture as video while a player asks for it. */
+    private void feedLive(byte[] frame, long now, ThermalPolicy.Level l) {
+        long interval = Math.max(1000L / LiveEncoder.FPS, ThermalPolicy.liveIntervalMs(l));
+        if (now - lastVideoMs < interval - 15 || now < liveRetryMs) return;
+        lastVideoMs = now;
+        try {
+            if (liveEncoder == null) {
+                liveEncoder = new LiveEncoder(liveRect.width(), liveRect.height(), settings.rotation,
+                        settings.timestamp);
+            }
+            byte[] src = frame;
+            if (liveScale == 2) {
+                downscale2x(frame, width, height, liveFrame);
+                src = liveFrame;
+            }
+            liveEncoder.encode(src, now * 1000L, ServerClock.APP.now(), hub.hls);
+        } catch (IOException | RuntimeException e) {
+            // Only this view is lost: detection and recording go on.
+            Log.w(TAG, "live video failed", e);
+            closeLive();
+            liveRetryMs = now + LIVE_RETRY_MS;
+            events.event("小窓用のライブ映像を作れませんでした（録画と検知は続きます）");
+        }
+    }
+
+    private void closeLive() {
+        if (liveEncoder != null) {
+            liveEncoder.close();
+            liveEncoder = null;
+        }
     }
 
     /**
@@ -524,7 +566,16 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
         storageFull = false;
         try {
             File part = store.newPartFile(ServerClock.APP.now());
-            recorder.start(part, now);
+            try {
+                recorder.start(part, now);
+            } catch (IOException | RuntimeException e) {
+                if (liveEncoder == null) throw e;
+                // A phone may only have room for one encoder: the recording comes first.
+                closeLive();
+                liveRetryMs = now + LIVE_RETRY_MS;
+                part = store.newPartFile(ServerClock.APP.now());
+                recorder.start(part, now);
+            }
             lastEncodeMs = 0;
             recording = true;
             Log.i(TAG, "recording " + part.getName());
