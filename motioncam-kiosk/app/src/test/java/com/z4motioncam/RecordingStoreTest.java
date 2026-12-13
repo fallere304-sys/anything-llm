@@ -76,6 +76,22 @@ public class RecordingStoreTest {
         assertEquals("20260101_000000.mp4", l.get(2).getName());
     }
 
+    private static final long T = 1_796_000_000_000L;
+
+    @Test
+    public void aRecordingNamedBeforeTheServerAnsweredIsRenamed() throws IOException {
+        File dir = tmp.newFolder("rec");
+        RecordingStore store = new RecordingStore(dir, 0, fakeDisk(100));
+        String right = RecordingStore.finalFileFor(store.newPartFile(T)).getName();
+        File wrong = write(dir, "19700101_090000.mp4", 1);
+        File kept = store.finished(wrong, T, false); // an estimate renames nothing
+        assertEquals("19700101_090000.mp4", kept.getName());
+        assertEquals(right, store.finished(kept, T, true).getName());
+        assertFalse(kept.exists());
+        // The usual second or so between the name and the first picture changes nothing.
+        assertEquals(right, store.finished(new File(dir, right), T + 2_000, true).getName());
+    }
+
     @Test
     public void findRejectsTraversal() throws IOException {
         File dir = tmp.newFolder("rec");

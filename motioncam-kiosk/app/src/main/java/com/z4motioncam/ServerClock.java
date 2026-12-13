@@ -5,23 +5,35 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
+import java.util.Random;
 import java.util.TimeZone;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The time used on recordings: an NTP server's, not the device's (which may be wrong). The device
- * clock is never changed; only the difference is remembered and counted on the monotonic clock, so a
- * later change of the device clock does not move it. Recordings are written in Japan time.
+ * clock is never changed; the time is counted on the monotonic clock, so a later change of the device
+ * clock does not move it. Recordings are written in Japan time.
  *
- * <p>"Synced" means a server has answered since this process started. Until then the time is an
- * estimate from the device clock, and it is shown as unconfirmed.
+ * <p>What is kept across restarts ({@link #save}): the latest time known to have passed (the time
+ * cannot be before it), server minus device clock, and the monotonic clock with the boot it belongs
+ * to. Within one boot that gives the exact time again; after a reboot without network it gives an
+ * estimate that never goes back behind what was already seen (an empty battery resets the device
+ * clock).
  */
 final class ServerClock {
     static final TimeZone JST = TimeZone.getTimeZone("Asia/Tokyo");
     static final String[] SERVERS = {"ntp.nict.jp", "time.google.com"};
     private static final long NTP_TO_UNIX_S = 2_208_988_800L;
-    private static final long SANE_MS = 1_700_000_000_000L; // late 2023: anything earlier is no time
+    static final long MIN_MS = 1_767_225_600_000L; // 2026: an earlier answer is not the time
+    static final long MAX_MS = 4_102_444_800_000L; // 2100
+    /** A larger difference from the time already counted needs a second server to say the same. */
+    static final long DOUBT_MS = 60_000L;
+    private static final long AGREE_MS = 5_000L;
+    private static final long MAX_ROUND_TRIP_MS = 3_000L;
     static final long RESYNC_MS = 6 * 60 * 60_000L;
     private static final long RETRY_MIN_MS = 60_000L;
     private static final long RETRY_MAX_MS = 60 * 60_000L;
@@ -34,10 +46,21 @@ final class ServerClock {
     }
 
     private final Ticker ticker;
-    private volatile boolean synced;
-    private volatile long baseMs; // server time = elapsed + baseMs
-    private volatile long savedDeltaMs; // server - device clock, from before the last restart
-    private volatile long syncedAtMs; // server time of the last answer
+    private final AtomicBoolean syncing = new AtomicBoolean();
+    private final Random random = new Random();
+
+    // All guarded by "this".
+    private boolean counting; // time = elapsed + baseMs
+    private long baseMs;
+    private boolean synced; // a server answered in this process
+    private boolean trusted; // counted from a server's answer during this boot
+    private boolean followDevice; // the device clock was behind what is known: take it once it is past
+    private String bootId = "";
+    private boolean known; // deltaMs and floorMs hold something
+    private long deltaMs; // server - device clock, when last trusted
+    private long floorMs; // the time was at least this when the monotonic clock showed floorAtMs
+    private long floorAtMs;
+    private long syncedAtMs; // server time of the last answer
 
     ServerClock(Ticker ticker) {
         this.ticker = ticker;
@@ -56,28 +79,36 @@ final class ServerClock {
         }
     });
 
-    /** Before the first answer: the device clock corrected by what was learnt last time. */
-    long now() {
-        return synced ? ticker.elapsedMs() + baseMs : ticker.wallMs() + savedDeltaMs;
+    /** With nothing learnt ever, this is the device clock. */
+    synchronized long now() {
+        if (!counting) return ticker.wallMs();
+        long t = ticker.elapsedMs() + baseMs;
+        if (followDevice) t = Math.max(t, ticker.wallMs() + deltaMs);
+        return t;
     }
 
-    boolean synced() {
+    synchronized boolean synced() {
         return synced;
     }
 
+    /** False while the time is only an estimate (no server answer since the phone was started). */
+    synchronized boolean trusted() {
+        return trusted;
+    }
+
     /** Server time of the last answer since the app started; 0 when there was none. */
-    long syncedAtMs() {
+    synchronized long syncedAtMs() {
         return syncedAtMs;
     }
 
     /** For the status JSON read by the web pages. */
-    String statusJson() {
-        return "{\"synced\":" + synced + ",\"at\":" + syncedAtMs + "}";
+    synchronized String statusJson() {
+        return "{\"synced\":" + trusted + ",\"at\":" + syncedAtMs + "}";
     }
 
     /** One line for the device's own screen. */
-    String statusLine() {
-        return synced ? "時刻: サーバー時刻に合わせ済み（日本時間）"
+    synchronized String statusLine() {
+        return trusted ? "時刻: サーバー時刻に合わせ済み（日本時間）"
                 : "時刻: 未確認（端末の時計をもとにした日本時間。録画の時刻に「?」が付きます）";
     }
 
@@ -105,56 +136,145 @@ final class ServerClock {
         return wallMs + JST.getOffset(wallMs) - device.getOffset(wallMs);
     }
 
-    /** Server minus device clock, to be kept across restarts. */
-    long deltaMs() {
-        return now() - ticker.wallMs();
+    /** What to keep for the next start, or null when no server ever answered. */
+    synchronized String save() {
+        long elapsed = ticker.elapsedMs();
+        long floor;
+        long delta;
+        if (trusted) {
+            floor = now();
+            delta = floor - ticker.wallMs();
+        } else if (known) {
+            // An estimate must not replace what was learnt; only the certain lower bound moves on.
+            floor = floorMs + (elapsed - floorAtMs);
+            delta = deltaMs;
+        } else {
+            return null;
+        }
+        return floor + ";" + delta + ";" + elapsed + ";" + (trusted ? 1 : 0) + ";" + bootId;
     }
 
-    void restore(long deltaMs) {
-        savedDeltaMs = deltaMs;
+    /**
+     * Takes over what {@link #save} gave before the last restart.
+     *
+     * @param saved may be null or damaged (then the device clock is used)
+     * @param boot an id that changes with every start of the phone, "" when unknown
+     */
+    synchronized void restore(String saved, String boot) {
+        bootId = boot == null ? "" : boot;
+        if (trusted || saved == null) return;
+        String[] f = saved.split(";", -1);
+        if (f.length != 5) return;
+        long floor;
+        long delta;
+        long at;
+        try {
+            floor = Long.parseLong(f[0]);
+            delta = Long.parseLong(f[1]);
+            at = Long.parseLong(f[2]);
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (floor < MIN_MS || floor > MAX_MS) return;
+        long elapsed = ticker.elapsedMs();
+        boolean sameBoot = !bootId.isEmpty() && bootId.equals(f[4]) && elapsed >= at;
+        // Least possible time now: the saved one plus what certainly passed since.
+        long least = floor;
+        if (sameBoot) least += elapsed - at;
+        else if (!bootId.isEmpty() && !f[4].isEmpty() && !bootId.equals(f[4])) least += elapsed;
+        long byDevice = ticker.wallMs() + delta;
+        trusted = sameBoot && f[3].equals("1");
+        followDevice = !trusted && byDevice < least;
+        baseMs = (trusted ? least : Math.max(byDevice, least)) - elapsed;
+        deltaMs = delta;
+        floorMs = least;
+        floorAtMs = elapsed;
+        known = true;
+        counting = true;
     }
 
     /** {@code serverMs} was the server's time when the monotonic clock showed {@code atElapsedMs}. */
-    void set(long serverMs, long atElapsedMs) {
+    synchronized void set(long serverMs, long atElapsedMs) {
         baseMs = serverMs - atElapsedMs;
         syncedAtMs = serverMs;
+        counting = true;
         synced = true;
+        trusted = true;
+        followDevice = false;
     }
 
-    /** Asks the servers in turn (network: not on the main thread). */
+    /**
+     * Asks the servers (network: not on the main thread). A second call while one runs does nothing.
+     *
+     * @return true when the time was set from an answer
+     */
     boolean sync(String[] servers, int port, int timeoutMs) {
-        for (String host : servers) {
-            try {
-                query(host, port, timeoutMs);
-                return true;
-            } catch (IOException | RuntimeException e) {
-                // the next server
+        if (!syncing.compareAndSet(false, true)) return false;
+        try {
+            List<Long> bases = new ArrayList<>(); // server time minus monotonic clock, per answer
+            for (String host : servers) {
+                long base;
+                try {
+                    base = query(host, port, timeoutMs);
+                } catch (IOException | RuntimeException e) {
+                    continue; // the next server
+                }
+                for (long other : bases) {
+                    if (Math.abs(other - base) <= AGREE_MS) return accept(base);
+                }
+                if (bases.isEmpty() && near(base)) return accept(base);
+                bases.add(base);
             }
+            // No two agree. A lone far-off answer only replaces an estimate, never a server's time.
+            for (long base : bases) {
+                if (near(base)) return accept(base);
+            }
+            return bases.size() == 1 && !trusted() && accept(bases.get(0));
+        } finally {
+            syncing.set(false);
         }
-        return false;
     }
 
-    private void query(String host, int port, int timeoutMs) throws IOException {
+    private synchronized boolean near(long base) {
+        return Math.abs(ticker.elapsedMs() + base - now()) <= DOUBT_MS;
+    }
+
+    private synchronized boolean accept(long base) {
+        set(base, 0);
+        return true;
+    }
+
+    /** @return the server's time minus the monotonic clock */
+    private long query(String host, int port, int timeoutMs) throws IOException {
         DatagramSocket socket = new DatagramSocket();
         try {
             socket.setSoTimeout(timeoutMs);
-            byte[] data = new byte[48];
-            data[0] = 0x1B; // version 3, client
-            InetAddress address = InetAddress.getByName(host); // a slow name lookup is not travel time
+            socket.connect(InetAddress.getByName(host), port); // answers from elsewhere are dropped
+            byte[] request = new byte[48];
+            request[0] = 0x23; // version 4, client
+            byte[] nonce = new byte[8]; // the server must send it back: a blind forger cannot
+            random.nextBytes(nonce);
+            System.arraycopy(nonce, 0, request, 40, 8);
             long sent = ticker.elapsedMs();
-            socket.send(new DatagramPacket(data, data.length, address, port));
+            socket.send(new DatagramPacket(request, request.length));
+            byte[] data = new byte[48];
             DatagramPacket answer = new DatagramPacket(data, data.length);
             socket.receive(answer);
             long received = ticker.elapsedMs();
+            for (int i = 0; i < 8; i++) {
+                if (data[24 + i] != nonce[i]) throw new IOException("not the answer to this question");
+            }
             long serverReceived = timestampMs(data, 32);
             long serverSent = timestampMs(data, 40);
             int stratum = data[1] & 0xff;
-            boolean unset = (data[0] & 0xC0) == 0xC0; // the server says its own clock is not set
-            if (answer.getLength() < 48 || unset || (data[0] & 7) != 4 || stratum < 1 || stratum > 15 || serverSent < SANE_MS) {
+            boolean unsynchronized = (data[0] & 0xc0) == 0xc0;
+            if (answer.getLength() < 48 || unsynchronized || (data[0] & 7) != 4 || stratum < 1 || stratum > 15
+                    || serverSent < MIN_MS || serverSent > MAX_MS || serverSent < serverReceived) {
                 throw new IOException("not a usable NTP answer");
             }
             long travel = Math.max(0, (received - sent) - (serverSent - serverReceived));
-            set(serverSent + travel / 2, received);
+            if (travel > MAX_ROUND_TRIP_MS) throw new IOException("answer too slow to be exact");
+            return serverSent + travel / 2 - received;
         } finally {
             socket.close();
         }

@@ -950,7 +950,7 @@
     if (!t) return;
     var e = $('clockState');
     e.textContent = t.synced
-      ? '時刻は日本時間です。サーバー時刻に合わせ済み（最後の確認 ' + fmtTime(t.at) + '）'
+      ? '時刻は日本時間です。サーバー時刻に合わせ済み' + (t.at ? '（最後の確認 ' + fmtTime(t.at) + '）' : '')
       : '⚠ 時刻が未確認です。端末の時計をもとにしているため、ずれている可能性があります。この間の録画は、映像の時刻の後ろに「?」が付きます。';
     e.className = 'meta' + (t.synced ? '' : ' err');
   }

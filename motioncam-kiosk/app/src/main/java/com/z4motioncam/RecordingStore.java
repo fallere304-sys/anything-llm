@@ -19,6 +19,8 @@ import java.util.regex.Pattern;
 final class RecordingStore {
     static final Pattern NAME = Pattern.compile("\\d{8}_\\d{6}(_\\d+)?\\.mp4");
     private static final String PART = ".part";
+    /** A larger difference between name and real start is a clock correction, not the usual delay. */
+    private static final long RENAME_MS = 5_000L;
 
     /** Makes the thumbnail of a recording; abstracted because it needs Android's decoder. */
     interface ThumbMaker {
@@ -160,6 +162,27 @@ final class RecordingStore {
             name = base + "_" + i + ".mp4";
         }
         return new File(dir, name + PART);
+    }
+
+    /**
+     * Takes a just finished recording in: writes its start time into the file and, when the clock was
+     * corrected since the name was made, renames it.
+     *
+     * @param video may be null (nothing was recorded)
+     * @param startMs when it began
+     * @param trusted whether {@code startMs} comes from the server (an estimate renames nothing)
+     * @return the file under its final name
+     */
+    File finished(File video, long startMs, boolean trusted) {
+        if (video == null) return null;
+        long named = new ViewerNames.Parser(ServerClock.JST).startMs(video.getName());
+        if (trusted && named >= 0 && Math.abs(named - startMs) > RENAME_MS) {
+            File renamed = finalFileFor(newPartFile(startMs));
+            if (video.renameTo(renamed)) video = renamed;
+        }
+        // The encoder wrote the device clock into the file.
+        Mp4Info.setCreationTime(video, startMs);
+        return video;
     }
 
     static File finalFileFor(File part) {

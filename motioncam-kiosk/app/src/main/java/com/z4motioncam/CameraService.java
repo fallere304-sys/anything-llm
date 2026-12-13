@@ -25,7 +25,9 @@ import android.preference.PreferenceManager;
 import android.provider.Settings;
 import android.util.Log;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
@@ -70,7 +72,7 @@ public class CameraService extends Service implements HttpServer.Backend {
     private boolean wasVisible = true;
     private final DrainWatch drainWatch = new DrainWatch();
     private final Alerts alerts = new Alerts();
-    private static final String PREF_TIME_DELTA = "server_time_delta";
+    private static final String PREF_TIME = "server_time";
     private boolean timeSyncing;
     private int timeFailures;
     /** Asks the time server; the answer (or the failure) decides when to ask next. Main thread. */
@@ -97,20 +99,41 @@ public class CameraService extends Service implements HttpServer.Backend {
         }
     };
 
-    /** Learns the server's time and keeps the difference for the next start. */
+    /** Learns the server's time and keeps it for the next start. */
     private boolean syncTime() {
-        boolean first = !ServerClock.APP.synced();
+        boolean first = ServerClock.APP.syncedAtMs() == 0;
+        long before = ServerClock.APP.now() - SystemClock.elapsedRealtime();
         if (!ServerClock.APP.sync(ServerClock.SERVERS, 123, 5_000)) return false;
-        saveTimeDelta();
+        long correction = ServerClock.APP.now() - SystemClock.elapsedRealtime() - before;
+        saveTime();
         UptimeLog u = uptime;
-        if (first && u != null) {
-            u.event("サーバー時刻に合わせました（端末の時計との差 " + ServerClock.APP.deltaMs() / 1000 + " 秒）");
+        if (u == null) return true;
+        if (first) {
+            u.event("サーバー時刻に合わせました（端末の時計との差 "
+                    + (ServerClock.APP.now() - System.currentTimeMillis()) / 1000 + " 秒）");
         }
+        if (Math.abs(correction) >= 2_000L) u.event("録画に付ける時刻を " + correction / 1000 + " 秒修正しました");
         return true;
     }
 
-    private void saveTimeDelta() {
-        PreferenceManager.getDefaultSharedPreferences(this).edit().putLong(PREF_TIME_DELTA, ServerClock.APP.deltaMs()).apply();
+    private void saveTime() {
+        String s = ServerClock.APP.save();
+        if (s != null) PreferenceManager.getDefaultSharedPreferences(this).edit().putString(PREF_TIME, s).apply();
+    }
+
+    /** Changes with every start of the phone ("" when the system does not tell). */
+    private static String bootId() {
+        try {
+            BufferedReader r = new BufferedReader(new FileReader("/proc/sys/kernel/random/boot_id"));
+            try {
+                String id = r.readLine();
+                return id == null ? "" : id.trim();
+            } finally {
+                r.close();
+            }
+        } catch (IOException e) {
+            return "";
+        }
     }
     private String kioskSeen;
     private static final long FRONT_CHECK_MS = 5_000L;
@@ -264,8 +287,7 @@ public class CameraService extends Service implements HttpServer.Backend {
             } else {
                 long jump = clockWatch.observe(System.currentTimeMillis(), SystemClock.elapsedRealtime());
                 if (jump != 0) uptime.event(ClockWatch.describe(jump));
-                // The kept difference must follow the device clock, or a restart without network is off.
-                if (ServerClock.APP.synced()) saveTimeDelta();
+                saveTime(); // the difference to the device clock changed with it
             }
             applyPolicy();
         }
@@ -381,6 +403,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void run() {
             uptime.beat(snapshot());
+            saveTime();
             String drain = drainWatch.observe(SystemClock.elapsedRealtime(), batteryPct, charging);
             if (drain != null) {
                 uptime.event(drain);
@@ -397,6 +420,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void onReceive(Context context, Intent intent) {
             // The OS announces a normal shutdown / reboot (also its low-battery and overheat ones).
             uptime.end(UptimeLog.END_SHUTDOWN, snapshot());
+            saveTime();
         }
     };
 
@@ -455,7 +479,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         settingsApi = new SettingsApi(this);
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         monitoring = prefs.getBoolean(PREF_MONITORING, true);
-        ServerClock.APP.restore(prefs.getLong(PREF_TIME_DELTA, 0));
+        // First: nothing may record or journal before the clock is back.
+        ServerClock.APP.restore(prefs.getString(PREF_TIME, null), bootId());
         uptime = new UptimeLog(new File(getFilesDir(), "uptime"), new UptimeLog.Clock() {
             @Override
             public long wallMs() {
@@ -527,6 +552,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         main.removeCallbacks(frontCheck);
         main.removeCallbacks(policyTick);
         main.removeCallbacks(timeSync);
+        saveTime();
         if (updates != null) updates.shutdown();
         try {
             unregisterReceiver(clockReceiver);
@@ -745,8 +771,8 @@ public class CameraService extends Service implements HttpServer.Backend {
         if (policy == null || uptime == null || settings == null) return; // not set up yet
         MonitorPolicy.Input in = new MonitorPolicy.Input();
         in.monoMs = SystemClock.elapsedRealtime();
-        in.wallMs = System.currentTimeMillis();
-        in.zone = TimeZone.getDefault();
+        in.wallMs = ServerClock.APP.now();
+        in.zone = ServerClock.JST;
         in.userOn = monitoring;
         in.thermalCritical = thermal == ThermalPolicy.Level.CRITICAL;
         in.updating = in.monoMs < updatingUntilMs;

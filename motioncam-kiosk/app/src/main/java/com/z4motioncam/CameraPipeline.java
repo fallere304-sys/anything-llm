@@ -536,7 +536,9 @@ final class CameraPipeline implements Camera.PreviewCallback, Camera.ErrorCallba
 
     private void stopRecording() {
         if (recorder != null && recorder.isRecording()) {
-            File f = recorder.stop();
+            // When it began, by the clock as it is now (the server may have answered meanwhile).
+            long startMs = ServerClock.APP.now() - (SystemClock.elapsedRealtime() - recorder.startedAtMs());
+            File f = store.finished(recorder.stop(), startMs, ServerClock.APP.trusted());
             Log.i(TAG, "recording finished " + (f == null ? "(empty)" : f.getName()));
             if (f != null && !f.setLastModified(ServerClock.APP.now())) Log.w(TAG, "cannot set the file time");
             store.requestThumb(f); // thumbnail for the recordings list, made in the background

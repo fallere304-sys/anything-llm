@@ -127,7 +127,7 @@ final class VideoRecorder {
                 codec.queueInputBuffer(idx, 0, 0, ptsUs, 0);
             } else {
                 convert(nv21, converted, width, height, stride, sliceHeight, colorFormat);
-                if (stamper != null) stamper.stamp(converted, wallMs, ServerClock.APP.synced());
+                if (stamper != null) stamper.stamp(converted, wallMs, ServerClock.APP.trusted());
                 in.clear();
                 in.put(converted, 0, size);
                 codec.queueInputBuffer(idx, 0, size, ptsUs, 0);
