@@ -10,6 +10,11 @@ final class EndReason {
     static final String SHUTDOWN_HEAT = "過熱による自動シャットダウン（推定）";
     static final String SHUTDOWN_OTHER = "電源オフ・再起動（原因は特定できません）";
     static final String BUTTON_HELD = "電源ボタンの長押しの直後に停止（端末の操作で強制的に電源オフ。推定）";
+    static final String MENU_OFF = "端末の操作（電源メニュー）で電源オフ（推定）";
+    static final String MENU_REBOOT = "端末の操作（電源メニュー）で再起動（推定）";
+    static final String OTHER_REBOOT = "再起動（原因は特定できません）";
+    static final String LOSS_AFTER_SCREEN_ON =
+            "突然の電源断（直前に画面が点灯。電源ボタンが押された可能性はありますが特定できません）";
     static final String LOSS_BATTERY = "電池切れで停止（推定。終了通知なし）";
     static final String LOSS_HEAT = "過熱で停止（推定。終了通知なし）";
     static final String APP_UPDATED = "アプリの更新のため再起動";
@@ -43,7 +48,16 @@ final class EndReason {
      * @param menuAgoMs time since the power menu was last opened, negative when it was not
      */
     static String onShutdownNotice(UptimeLog.Snapshot now, long menuAgoMs) {
-        if (menuAgoMs >= 0 && menuAgoMs <= MENU_MS) return POWER_MENU;
+        return onShutdownNotice(now, menuAgoMs, "");
+    }
+
+    /** @param request the property sys.shutdown.requested ("0..." off, "1..." restart), "" if unknown */
+    static String onShutdownNotice(UptimeLog.Snapshot now, long menuAgoMs, String request) {
+        boolean off = request != null && request.startsWith("0");
+        boolean reboot = request != null && request.startsWith("1");
+        if (menuAgoMs >= 0 && menuAgoMs <= MENU_MS) return off ? MENU_OFF : reboot ? MENU_REBOOT : POWER_MENU;
+        // The system does not restart a phone for an empty battery or heat: it switches it off.
+        if (reboot) return OTHER_REBOOT;
         if (empty(now)) return SHUTDOWN_BATTERY;
         if (now.tempC >= HOT_C) return SHUTDOWN_HEAT;
         return SHUTDOWN_OTHER;
@@ -55,9 +69,15 @@ final class EndReason {
      * @param menuJustOpened the power menu had just come up and the phone was not seen alive long after
      */
     static String afterSilentStop(UptimeLog.Snapshot last, boolean menuJustOpened) {
+        return afterSilentStop(last, menuJustOpened, false);
+    }
+
+    /** @param screenJustCameOn nothing known had lit the screen shortly before (dark screen held) */
+    static String afterSilentStop(UptimeLog.Snapshot last, boolean menuJustOpened, boolean screenJustCameOn) {
         if (menuJustOpened) return BUTTON_HELD;
         if (empty(last)) return LOSS_BATTERY;
         if (last.tempC >= HOT_C) return LOSS_HEAT;
+        if (screenJustCameOn) return LOSS_AFTER_SCREEN_ON;
         return UptimeLog.END_POWER_LOSS;
     }
 
@@ -71,6 +91,8 @@ final class EndReason {
     static String who(String reason) {
         switch (reason) {
             case POWER_MENU:
+            case MENU_OFF:
+            case MENU_REBOOT:
             case BUTTON_HELD:
                 return WHO_YES;
             case SHUTDOWN_BATTERY:
@@ -95,6 +117,14 @@ final class EndReason {
         switch (reason) {
             case POWER_MENU:
                 return "電源メニュー";
+            case MENU_OFF:
+                return "電源メニューで電源オフ";
+            case MENU_REBOOT:
+                return "電源メニューで再起動";
+            case OTHER_REBOOT:
+                return "原因不明の再起動";
+            case LOSS_AFTER_SCREEN_ON:
+                return "直前に画面が点灯";
             case BUTTON_HELD:
                 return "電源ボタン長押し";
             case SHUTDOWN_BATTERY:

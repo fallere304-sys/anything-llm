@@ -135,6 +135,8 @@ final class UptimeLog {
     private long lastDailyWall;
     /** Time since boot when the power menu last came up in this session, -1 when it did not. */
     private long menuBoot = -1;
+    /** Likewise for the screen coming on by nothing known. */
+    private long screenBoot = -1;
     private Stop previous;
     private Stop lastUnplanned;
 
@@ -172,10 +174,14 @@ final class UptimeLog {
                 boolean rebooted = prevBootId.isEmpty() || clock.bootId().isEmpty()
                         ? clock.sinceBootMs() < lastBoot : !prevBootId.equals(clock.bootId());
                 String reason = rebooted
-                        ? EndReason.afterSilentStop(Snapshot.from(f, 4), f.length > 11 && "1".equals(f[11]))
+                        ? EndReason.afterSilentStop(Snapshot.from(f, 4), f.length > 11 && "1".equals(f[11]),
+                                f.length > 11 && "2".equals(f[11]))
                         : EndReason.appStopped(updated, crashed);
-                appendSession(prevStartWall, lastWall, (lastBoot - prevStartBoot) / 60_000L, reason,
-                        Snapshot.from(f, 4));
+                // The end may be recorded already, with only the removal of this file lost in a power off.
+                if (!recorded(prevStartWall)) {
+                    appendSession(prevStartWall, lastWall, (lastBoot - prevStartBoot) / 60_000L, reason,
+                            Snapshot.from(f, 4));
+                }
             }
         }
         startWall = clock.wallMs();
@@ -183,6 +189,7 @@ final class UptimeLog {
         beats = 0;
         open = true;
         menuBoot = -1;
+        screenBoot = -1;
         writeCurrent(now);
         trim(samples, MAX_SAMPLES);
         trim(sessions, MAX_SESSIONS);
@@ -223,6 +230,34 @@ final class UptimeLog {
         if (!open) return;
         menuBoot = clock.sinceBootMs();
         writeCurrent(now);
+    }
+
+    /** The screen came on and nothing known did it: it may have been the power button. */
+    synchronized void screenCameOn(Snapshot now) {
+        if (!open) return;
+        screenBoot = clock.sinceBootMs();
+        writeCurrent(now);
+    }
+
+    /** The screen came on for another reason after all (power connected or removed). */
+    synchronized void forgetScreenOn(Snapshot now) {
+        if (!open || screenBoot < 0) return;
+        screenBoot = -1;
+        writeCurrent(now);
+    }
+
+    /** Whether "still alive" records are still wanted after the power menu or the screen came up. */
+    synchronized boolean watching() {
+        return fresh(menuBoot) || fresh(screenBoot);
+    }
+
+    private boolean fresh(long atBoot) {
+        return atBoot >= 0 && clock.sinceBootMs() - atBoot < MENU_WATCH_MS;
+    }
+
+    private boolean recorded(long start) {
+        List<String> ses = readLines(sessions);
+        return !ses.isEmpty() && ses.get(ses.size() - 1).startsWith(start + "\t");
     }
 
     /** An extra "still alive" record, without counting as a heartbeat. */
@@ -318,10 +353,9 @@ final class UptimeLog {
     // ---- files ----
 
     private void writeCurrent(Snapshot now) {
-        boolean menuJustOpened = menuBoot >= 0 && clock.sinceBootMs() - menuBoot < MENU_WATCH_MS;
         String line = join(new String[] {String.valueOf(startWall), String.valueOf(startBoot),
                 String.valueOf(clock.wallMs()), String.valueOf(clock.sinceBootMs())}, now.fields())
-                + "\t" + (menuJustOpened ? "1" : "0") + "\t" + clean(clock.bootId());
+                + "\t" + (fresh(menuBoot) ? "1" : fresh(screenBoot) ? "2" : "0") + "\t" + clean(clock.bootId());
         File tmp = new File(current.getPath() + ".tmp");
         try {
             OutputStream out = new FileOutputStream(tmp);
@@ -362,13 +396,16 @@ final class UptimeLog {
         if (lines.size() <= maxLines) return;
         StringBuilder sb = new StringBuilder();
         for (String l : lines.subList(lines.size() - maxLines, lines.size())) sb.append(l).append('\n');
+        File tmp = new File(f.getPath() + ".tmp");
         try {
-            FileOutputStream out = new FileOutputStream(f);
+            FileOutputStream out = new FileOutputStream(tmp);
             try {
                 out.write(sb.toString().getBytes(UTF8));
+                out.getFD().sync();
             } finally {
                 out.close();
             }
+            if (!tmp.renameTo(f)) throw new IOException("rename failed");
         } catch (IOException ignored) {
             // keep the long file
         }

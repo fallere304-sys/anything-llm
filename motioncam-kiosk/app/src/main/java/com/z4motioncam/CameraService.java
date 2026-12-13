@@ -144,16 +144,59 @@ public class CameraService extends Service implements HttpServer.Backend {
         @Override
         public void run() {
             uptime.keepAlive(snapshot());
-            if (uptime.menuAgoMs() < UptimeLog.MENU_WATCH_MS) main.postDelayed(this, UptimeLog.MENU_STEP_MS);
+            if (uptime.watching()) main.postDelayed(this, UptimeLog.MENU_STEP_MS);
         }
     };
+
+    /** Keeps the records coming for a while, so that a much later power cut is not mistaken. */
+    private void watchAfterTrace() {
+        // A sleeping CPU (viewer-only mode) would pause them.
+        power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Z4MotionCam:trace")
+                .acquire(UptimeLog.MENU_WATCH_MS + 2 * UptimeLog.MENU_STEP_MS);
+        main.removeCallbacks(menuWatch);
+        main.postDelayed(menuWatch, UptimeLog.MENU_STEP_MS);
+    }
+
+    /** When this service last turned the screen on, and when the power was last connected or removed. */
+    private long wokeScreenAtMs = -OWN_WAKE_MS;
+    private long powerChangedAtMs = -POWER_WAKE_MS;
+    private static final long OWN_WAKE_MS = 15_000L;
+    private static final long POWER_WAKE_MS = 10_000L;
+
+    /** A long press on a dark screen only lights it: the one trace such a forced power off leaves. */
+    private final BroadcastReceiver screenOnReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            long now = SystemClock.elapsedRealtime();
+            // A starting app lights the screen itself (MainActivity).
+            if (uptime == null || now - createdAtMs < OWN_WAKE_MS || now - wokeScreenAtMs < OWN_WAKE_MS
+                    || now - powerChangedAtMs < POWER_WAKE_MS) return;
+            uptime.screenCameOn(snapshot());
+            watchAfterTrace();
+        }
+    };
+
+    private void wakeScreen() {
+        wokeScreenAtMs = SystemClock.elapsedRealtime();
+        screenOn.acquire(10_000L);
+    }
+
+    /** A system property, "" when it cannot be read (there is no public call for it). */
+    private static String systemProperty(String name) {
+        try {
+            return (String) Class.forName("android.os.SystemProperties").getMethod("get", String.class)
+                    .invoke(null, name);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     private final BroadcastReceiver menuReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (!"globalactions".equals(intent.getStringExtra("reason")) || uptime == null) return;
             uptime.powerMenuOpened(snapshot()); // first: if the button stays held, seconds are left
-            main.removeCallbacks(menuWatch);
-            main.postDelayed(menuWatch, UptimeLog.MENU_STEP_MS);
+            watchAfterTrace();
             uptime.event("電源メニューが開かれました（電源ボタンの長押し）");
         }
     };
@@ -284,7 +327,7 @@ public class CameraService extends Service implements HttpServer.Backend {
 
     @SuppressWarnings("deprecation") // SCREEN_DIM_WAKE_LOCK: the only way for a service to wake the screen.
     private void bringToFront(boolean interactive) {
-        if (!interactive) screenOn.acquire(10_000L);
+        if (!interactive) wakeScreen();
         try {
             startActivity(new Intent(this, MainActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -361,7 +404,7 @@ public class CameraService extends Service implements HttpServer.Backend {
                     }
                     updatingUntilMs = SystemClock.elapsedRealtime() + UPDATE_HOLD_MS;
                     applyPolicy(); // stops the camera and closes the recording before the installer takes over
-                    if (!power.isInteractive()) screenOn.acquire(10_000L);
+                    if (!power.isInteractive()) wakeScreen();
                     try {
                         startActivity(intent);
                     } catch (RuntimeException e) {
@@ -500,7 +543,9 @@ public class CameraService extends Service implements HttpServer.Backend {
         public void onReceive(Context context, Intent intent) {
             // The OS announces a normal shutdown / reboot (also its low-battery and overheat ones).
             UptimeLog.Snapshot now = snapshot();
-            uptime.end(EndReason.onShutdownNotice(now, uptime.menuAgoMs()), now);
+            // The system sets this before the notice: "0..." power off, "1..." restart.
+            uptime.end(EndReason.onShutdownNotice(now, uptime.menuAgoMs(),
+                    systemProperty("sys.shutdown.requested")), now);
             saveTime();
         }
     };
@@ -613,6 +658,7 @@ public class CameraService extends Service implements HttpServer.Backend {
         queueStopMail();
         // Sent by the system when it shows the power menu (long press of the power button).
         registerReceiver(menuReceiver, new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+        registerReceiver(screenOnReceiver, new IntentFilter(Intent.ACTION_SCREEN_ON));
         if (offCancelled) uptime.event(StartNotice.cancelledText(offCancelledAt));
         if (App.afterDailyRestart(this)) {
             uptime.event("毎日05:00の自動再起動から戻りました（起動まで約"
@@ -769,10 +815,12 @@ public class CameraService extends Service implements HttpServer.Backend {
         main.removeCallbacks(frontCheck);
         main.removeCallbacks(policyTick);
         main.removeCallbacks(timeSync);
+        main.removeCallbacks(menuWatch);
         saveTime();
         if (updates != null) updates.shutdown();
         try {
             unregisterReceiver(menuReceiver);
+            unregisterReceiver(screenOnReceiver);
             unregisterReceiver(clockReceiver);
         } catch (IllegalArgumentException ignored) {
             // never registered
@@ -949,7 +997,13 @@ public class CameraService extends Service implements HttpServer.Backend {
         int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
         int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
         batteryPct = level < 0 || scale <= 0 || level > scale ? -1 : level * 100 / scale; // -1 = could not be read
-        charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        boolean plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+        if (plugged != charging && uptime != null) {
+            // Connecting or removing power turns some screens on: not the power button then.
+            powerChangedAtMs = SystemClock.elapsedRealtime();
+            uptime.forgetScreenOn(snapshot());
+        }
+        charging = plugged;
         batteryVoltageMv = i.getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1);
         int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN);
         if (!charging) powerState = "未接続";

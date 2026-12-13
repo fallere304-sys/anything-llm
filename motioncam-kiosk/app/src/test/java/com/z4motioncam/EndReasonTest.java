@@ -35,6 +35,26 @@ public class EndReasonTest {
     }
 
     @Test
+    public void offAndRestartAreToldApart() {
+        UptimeLog.Snapshot fine = snap(80, 30, "充電中");
+        assertEquals(EndReason.MENU_OFF, EndReason.onShutdownNotice(fine, 0, "0"));
+        assertEquals(EndReason.MENU_REBOOT, EndReason.onShutdownNotice(fine, 0, "1"));
+        assertEquals(EndReason.OTHER_REBOOT, EndReason.onShutdownNotice(snap(1, 30, "未接続"), -1, "1,reason"));
+        assertEquals(EndReason.SHUTDOWN_BATTERY, EndReason.onShutdownNotice(snap(1, 30, "未接続"), -1, "0"));
+        assertEquals(EndReason.WHO_YES, EndReason.who(EndReason.MENU_REBOOT));
+        assertEquals(EndReason.WHO_UNKNOWN, EndReason.who(EndReason.OTHER_REBOOT));
+    }
+
+    @Test
+    public void aScreenComingOnIsOnlyAClue() {
+        UptimeLog.Snapshot fine = snap(80, 30, "充電中");
+        assertEquals(EndReason.LOSS_AFTER_SCREEN_ON, EndReason.afterSilentStop(fine, false, true));
+        assertEquals(EndReason.BUTTON_HELD, EndReason.afterSilentStop(fine, true, true));
+        assertEquals(EndReason.LOSS_BATTERY, EndReason.afterSilentStop(snap(1, 30, "未接続"), false, true));
+        assertEquals(EndReason.WHO_UNKNOWN, EndReason.who(EndReason.LOSS_AFTER_SCREEN_ON));
+    }
+
+    @Test
     public void theAppAloneStopped() {
         assertEquals(EndReason.APP_UPDATED, EndReason.appStopped(true, true));
         assertEquals(EndReason.APP_CRASHED, EndReason.appStopped(false, true));
