@@ -81,6 +81,7 @@
   li .actions { display: flex; gap: 6px; flex: none; }
   .meta { color: #999; font-size: 13px; }
   video { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; margin-top: 8px; display: none; }
+  #liveVideo { display: block; } /* its box is hidden instead; an iPhone will not play a video nobody can see */
   .hidden { display: none !important; }
   .panel { background: #1a1a1a; border-radius: 8px; padding: 12px; margin-top: 8px; }
   .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; font-size: 14px; }
@@ -320,7 +321,10 @@
     videoPaused = false;
     video.src = videoUrl + '?t=' + new Date().getTime();
     var p = video.play();
-    if (p && p['catch']) p['catch'](function () {});
+    // An iPhone may refuse to start on its own (for example in low power mode).
+    if (p && p['catch']) p['catch'](function (e) {
+      if (videoUrl && e && e.name === 'NotAllowedError') videoMsg.textContent = '映像の ▶ を押すと始まります。';
+    });
   }
   function dropVideo() {
     clearTimeout(videoRetry);
