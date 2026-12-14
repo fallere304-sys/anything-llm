@@ -1,9 +1,9 @@
 {
   "package": "com.z4motioncam",
-  "versionCode": 23,
-  "versionName": "1.22",
-  "apk": "motioncam-kiosk-1.22.apk",
-  "sha256": "af8763f7e6371b3996fd1b602240b74bfdca5f5fa3eb140a2b1c613081041809",
-  "size": 242683,
-  "notes": "電池の警告をGmailに送る"
+  "versionCode": 24,
+  "versionName": "1.23",
+  "apk": "motioncam-kiosk-1.23.apk",
+  "sha256": "7f55d710c244822600514931e836e47bf0876ef4d632cdfffcc6fc558af78650",
+  "size": 271355,
+  "notes": "サーバー時刻・毎日5時の再起動・起動時の監視・終了理由・iPhone向けピクチャインピクチャ"
 }
