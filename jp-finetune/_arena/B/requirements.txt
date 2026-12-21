@@ -1,0 +1,10 @@
+# torch is installed separately by jpft.setup_torch (CUDA wheels from download.pytorch.org)
+transformers>=4.50
+peft>=0.14
+gguf>=0.14
+accelerate>=1.0
+safetensors>=0.4
+sentencepiece>=0.2
+numpy>=1.26
+charset-normalizer>=3.0
+protobuf>=4
