@@ -8,6 +8,10 @@
 name: build-windows-installer
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - "jp-finetune/**"
+      - ".github/workflows/build-windows.yml"
   push:
     branches: ["claude/stoic-johnson-8xkf3e"]
     tags: ["v*"]
