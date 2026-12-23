@@ -1,0 +1,48 @@
+# Copy to .github/workflows/ in the repository root to enable.
+name: build-windows-installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install build tools
+        run: python -m pip install pyinstaller==6.*
+      - name: Run unit tests (pure logic)
+        run: |
+          python -m pip install pytest charset-normalizer
+          python -m pytest -q -m "not e2e" tests/test_textprep.py tests/test_dataset.py tests/test_envcheck_config.py
+      - name: Build launcher exe (PyInstaller)
+        run: python -m PyInstaller jp-finetune.spec --noconfirm
+      - name: Stage files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build\stage\app | Out-Null
+          Copy-Item dist\JP-Finetune\* build\stage -Recurse -Force
+          Copy-Item jpft build\stage\app\jpft -Recurse -Force
+          Copy-Item requirements.txt build\stage\app\
+          Copy-Item README.md build\stage\
+      - name: Embeddable Python runtime
+        shell: pwsh
+        run: ./ci/prepare_runtime.ps1
+      - name: llama.cpp (scripts + binaries)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./ci/fetch_llama_cpp.ps1
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\jp-finetune.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JP-Finetune-Setup
+          path: build/installer/*.exe
