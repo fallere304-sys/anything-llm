@@ -56,7 +56,7 @@ jobs:
 
       - name: Inno Setup
         run: |
-          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.1.0" }
+          $v = "0.1.0"
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
 
       - uses: actions/upload-artifact@v4
