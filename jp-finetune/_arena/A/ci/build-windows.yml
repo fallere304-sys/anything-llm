@@ -1,0 +1,55 @@
+# Copy to .github/workflows/build-windows.yml in the repository root (adjust working-directory if nested).
+name: build-windows-installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+          choco install innosetup -y --no-progress
+
+      - name: Fetch llama.cpp scripts and Windows binaries
+        run: python scripts/fetch_vendor.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare embeddable Python 3.11 (+ get-pip.py)
+        run: |
+          New-Item -ItemType Directory -Force build\python | Out-Null
+          Invoke-WebRequest https://www.python.org/ftp/python/3.11.9/python-3.11.9-embed-amd64.zip -OutFile build\embed.zip
+          Expand-Archive build\embed.zip -DestinationPath build\python -Force
+          Invoke-WebRequest https://bootstrap.pypa.io/get-pip.py -OutFile build\python\get-pip.py
+
+      - name: Run tests (pure-logic only)
+        run: |
+          python -m pip install pytest
+          python -m pytest tests/test_textprep.py tests/test_dataset.py tests/test_bootstrap.py -q
+
+      - name: PyInstaller
+        run: pyinstaller packaging/jpfinetune.spec --noconfirm
+
+      - name: Inno Setup
+        run: |
+          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "0.1.0" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\installer.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JP-Finetune-Setup
+          path: installer_out/*.exe

@@ -1,0 +1,10 @@
+# Installed into the first-run runtime AFTER torch (torch==2.6.0+cu126 / cu118 is installed by bootstrap)
+transformers==5.27.1
+peft==0.22.0
+gguf==0.19.0
+accelerate>=1.1.0
+safetensors>=0.4.3
+sentencepiece>=0.2.0
+numpy>=1.26
+protobuf>=4.25
+tqdm
