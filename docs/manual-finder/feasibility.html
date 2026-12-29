@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>マニュアル検索AI 実現性検証・要件定義書</title>
+<style>
+@page{size:A4;margin:16mm 14mm 16mm}
+body{font-family:"Noto Sans CJK JP",sans-serif;font-size:10pt;line-height:1.65;color:#1c2430;margin:0}
+h1{font-size:18pt;margin:0 0 2px;border-bottom:3px solid #1f5f99;padding-bottom:6px}
+h2{font-size:13pt;color:#1f5f99;border-left:5px solid #1f5f99;padding-left:8px;margin:20px 0 8px;break-after:avoid}
+h3{font-size:11pt;margin:12px 0 4px;break-after:avoid}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:9pt}
+th,td{border:1px solid #b8c2cf;padding:3px 6px;vertical-align:top;text-align:left}
+th{background:#e8eef6}
+table,tr,.box,.flow{break-inside:avoid}
+p{margin:4px 0}ul{margin:4px 0;padding-left:18px}
+.box{border:1.5px solid #1f5f99;background:#f4f8fd;padding:8px 12px;border-radius:4px}
+.tag{font-size:8pt;font-weight:700;white-space:nowrap}
+.c{color:#146c43}.i{color:#8a5a00}.s{color:#a3262f}
+.flow{display:flex;flex-direction:column;align-items:center;font-size:9pt}
+.step{border:1px solid #5b7ea6;background:#f7f9fc;border-radius:4px;padding:3px 10px;width:80%;text-align:center}
+.ar{line-height:1;color:#5b7ea6;margin:2px 0}
+.row{display:flex;gap:10px}.row>div{flex:1}
+code{font-family:"Noto Sans Mono CJK JP",monospace;font-size:8.5pt;background:#eef1f5;padding:0 3px}
+.small{font-size:8.5pt;color:#4a5566}
+</style></head><body>
+
+<h1>院内・社内マニュアル検索AI<br>実現性検証・要件定義書</h1>
+<p class="small">版 0.1(ドラフト) / 2026-12-29 / 根拠ラベル: <span class="tag c">[観測事実]</span> 実測・確認済み <span class="tag i">[合理的推定]</span> 事実からの推論 <span class="tag s">[低確度仮説]</span> 未検証</p>
+
+<h2>1. 結論</h2>
+<div class="box">
+<b>実現可能。ただし「AIが文章で答える」方式ではなく「AIが該当ページを探す」方式にすること。</b>
+<ul>
+<li>回答は <b>保存場所・ファイル名・ページ番号</b> のみなので、文章生成用の大規模言語モデル(LLM)は不要。意味検索用の小型モデル(約118MB)で構成でき、10年前のi5・RAM 8GB・GPUなしでも動く見込み <span class="tag i">[合理的推定]</span></li>
+<li>検索結果は1件に断定せず <b>候補を3〜5件</b> 表示する。小規模な試験で1位正解は7〜8割、5位以内は9〜10割だった <span class="tag c">[観測事実]</span></li>
+<li>最大の技術リスクは処理速度ではなく <b>ページ番号の正確さ</b> と <b>実際のマニュアル・実際の質問での検索精度</b>。どちらも実データでの確認が必要</li>
+</ul>
+</div>
+
+<h2>2. 前提(仮定)と確認事項</h2>
+<table><tr><th style="width:28%">項目</th><th>本書の仮定</th><th style="width:38%">確認したいこと</th></tr>
+<tr><td>サーバーPC</td><td>Windows 10/11 64bit、第6世代i5相当(AVX2対応)、SSD</td><td>OSの版、CPU型番、SSDかHDDか、他の業務と兼用か</td></tr>
+<tr><td>文書形式</td><td>.docx / .odt(.doc、.pdfも対応可)</td><td>Excel手順書、スキャン画像のページの有無</td></tr>
+<tr><td>文書量</td><td>1万ページ以下</td><td>ファイル数と総ページ数</td></tr>
+<tr><td>ページ番号</td><td>PDF化したときの先頭から数えた番号</td><td>紙面に印字されたページ番号が必要か</td></tr>
+<tr><td>作成ソフト</td><td>サーバーPCにMS Wordはない</td><td>docxはWordで作成・閲覧しているか。Wordがサーバーにあるか</td></tr>
+<tr><td>「アドレス」</td><td>共有フォルダのパス(<code>\\サーバー名\共有名\…</code>)</td><td>別PCから共有フォルダを開けるか</td></tr>
+<tr><td>利用者数</td><td>同時質問は数人以内</td><td>想定人数</td></tr>
+<tr><td>差し替え</td><td>同名上書き、削除、追加、改名</td><td>版違いの旧ファイルを同じフォルダに残す運用があるか</td></tr>
+</table>
+
+<h2>3. 実現性の実測(簡易PoC)</h2>
+<h3>3.1 条件</h3>
+<p>架空の看護・設備マニュアル7ファイル(docx/odt、計16ページ、改ページを明示)と、曖昧な質問10問を本書作成者が作成。LibreOffice 24.2でPDF化し、PDFiumでページ単位に本文を抽出して検索した。試験コードはPython(推論はONNX Runtimeで、製品のC++版と同じ推論エンジン)。実行機は Xeon 2.8GHz を4コアまたは2コアに制限。</p>
+<p class="small">限界: データが極端に小さく、質問と正解の作成者が同じ。下表は「仕組みが動くこと」の確認であり、実運用の精度保証ではない。実行機は対象PCより新しく速い。</p>
+
+<h3>3.2 検索精度(10問中の正解数)<span class="tag c">[観測事実]</span></h3>
+<table><tr><th>方式</th><th>1位</th><th>3位以内</th><th>5位以内</th><th>備考</th></tr>
+<tr><td>単語一致のみ(BM25・文字2-gram)</td><td>2</td><td>4</td><td>6</td><td>言い換えに弱く、単独では不可</td></tr>
+<tr><td><b>意味検索(multilingual-e5-small int8)</b></td><td><b>7</b></td><td><b>8</b></td><td><b>9</b></td><td>軽量(int8版)</td></tr>
+<tr><td>意味検索(同 無圧縮版)</td><td>8</td><td>8</td><td>9</td><td>メモリ増</td></tr>
+<tr><td>単語一致+意味検索の単純併用</td><td>5</td><td>7</td><td>9</td><td><b>併用で悪化</b></td></tr>
+<tr><td>併用+軽量の再順位付けモデル</td><td>6</td><td>8</td><td>10</td><td>1位は改善せず</td></tr>
+</table>
+<p>2コア制限でも順位の結果は同じ。<b>一般に推奨される「併用」が、この試験では意味検索単独に劣った。</b>併用の重みや再順位付けは、実データで比較してから採否を決める。</p>
+
+<h3>3.3 速度・資源 <span class="tag c">[観測事実](試験機)</span></h3>
+<table><tr><th>処理</th><th>4コア実測</th><th>対象PCでの見込み <span class="tag i">[推定 2〜4倍]</span></th></tr>
+<tr><td>質問1件の意味検索(16ページ)</td><td>約0.01秒</td><td>0.1秒未満</td></tr>
+<tr><td>5万件のベクトル総当たり比較</td><td>0.006秒</td><td>0.05秒未満(専用ベクトルDB不要)</td></tr>
+<tr><td>約500字の登録用ベクトル化</td><td>0.05〜0.07秒</td><td>0.1〜0.3秒。2万件なら初回30分〜2時間</td></tr>
+<tr><td>7ファイルのPDF変換</td><td>3.6秒</td><td>大きな文書は1件数十秒もあり得る</td></tr>
+<tr><td>ピークメモリ(モデル2種+Python)</td><td>約920MB</td><td>C++版・モデル1種なら600MB以下の見込み</td></tr>
+</table>
+
+<h3>3.4 差し替え・日本語処理 <span class="tag c">[観測事実]</span></h3>
+<ul>
+<li>文書の先頭に1ページ挿入して再登録すると、本文が同じ2ページはベクトルを再利用でき、新規計算は1ページ。該当箇所のページ番号は 2→3 に正しく更新された。</li>
+<li>SQLiteの全文検索(trigram)は2文字の「点滴」が <b>0件</b> になる。日本語では2-gramか形態素解析が必須。</li>
+</ul>
+
+<h2>4. 方式の比較</h2>
+<table><tr><th>案</th><th>内容</th><th>長所</th><th>短所</th><th>判定</th></tr>
+<tr><td><b>A 意味検索型</b></td><td>小型の埋め込みモデルで該当ページを特定</td><td>軽い、速い、作り話が出ない</td><td>言い回しの理解はLLMより浅い</td><td><b>採用</b></td></tr>
+<tr><td>B LLM併用型</td><td>Aに加え小型LLMが質問を言い換え・聞き返し</td><td>曖昧な質問に強くなる可能性 <span class="tag s">[低確度]</span></td><td>メモリ+1〜2GB、応答が数秒〜数十秒 <span class="tag s">[低確度]</span></td><td>Aの精度不足時に追加</td></tr>
+<tr><td>C 既製品(AnythingLLM等)</td><td>公開済みのRAGアプリを利用</td><td>開発量が少ない</td><td>C++でない。docxは文章に変換して取り込むためページ番号が残らない <span class="tag c">[ソースで確認]</span></td><td>不採用</td></tr>
+</table>
+<p>「学習」はモデルの再学習ではなく、<b>索引(ナレッジデータベース)への登録</b>で実現する。再学習は対象PCでは非現実的で、差し替え時の部分削除もできない。</p>
+
+<h2>5. システム構成</h2>
+<div class="row">
+<div class="box"><b>サーバーPC(常駐)</b><br>
+① 監視サービス(フォルダの変化を検知)<br>② 変換・抽出(LibreOffice → PDF → ページ本文)<br>③ 埋め込みエンジン(ONNX Runtime)<br>④ 索引DB(SQLite 1ファイル)<br>⑤ 内蔵Webサーバー(チャット画面・管理画面)</div>
+<div class="box" style="flex:.7"><b>同一ネットワークの別PC</b><br>ブラウザで <code>http://サーバー名:8080</code><br><b>チャット画面のみ</b><br>インストール不要</div>
+</div>
+
+<h2>6. 処理フロー</h2>
+<div class="row">
+<div><h3>6.1 登録・差し替え・削除</h3><div class="flow">
+<div class="step">フォルダ変化の通知(ReadDirectoryChangesW)<br>+ 定期の全件照合(通知漏れ対策)</div><div class="ar">▼</div>
+<div class="step">一時ファイル(~$、.~lock)を除外<br>書き込みが落ち着くまで待つ</div><div class="ar">▼</div>
+<div class="step">ファイルのハッシュを比較<br>変化なしなら終了</div><div class="ar">▼</div>
+<div class="step">作業フォルダへコピーしPDF化<br>(原本は読み取りのみ)</div><div class="ar">▼</div>
+<div class="step">ページごとに本文抽出し約400字に分割</div><div class="ar">▼</div>
+<div class="step">同一本文はベクトル再利用、変更分のみ計算</div><div class="ar">▼</div>
+<div class="step"><b>1トランザクションで旧データ全削除+新データ登録</b></div>
+</div>
+<p class="small">削除されたファイルは索引から削除。変換に失敗した場合は、古いページ番号を案内しないよう該当文書を検索対象から外し、管理画面に警告する。</p></div>
+<div><h3>6.2 質問応答</h3><div class="flow">
+<div class="step">利用者が質問を入力</div><div class="ar">▼</div>
+<div class="step">表記の正規化(全角半角など)<br>院内用語の同義語辞書を適用<br>例: 点滴=輸液、CV=中心静脈カテーテル</div><div class="ar">▼</div>
+<div class="step">質問をベクトル化</div><div class="ar">▼</div>
+<div class="step">索引と総当たり比較<br>(必要なら単語一致を低い重みで加点)</div><div class="ar">▼</div>
+<div class="step">ファイル・ページ単位にまとめる</div><div class="ar">▼</div>
+<div class="step">しきい値未満は「該当なし」</div><div class="ar">▼</div>
+<div class="step"><b>上位3〜5件の パス・ファイル名・ページ</b></div>
+</div></div>
+</div>
+<h3>回答画面の例</h3>
+<div class="box">1. <b>看護手順_輸液管理.docx</b> … 3ページ<br><code>\\SERVER\manual\看護\看護手順_輸液管理.docx</code> [パスをコピー]<br>2. <b>看護手順_輸液管理.docx</b> … 2ページ(同上)</div>
+
+<h2>7. 機能要件</h2>
+<table><tr><th style="width:9%">ID</th><th>要件</th><th style="width:12%">優先度</th></tr>
+<tr><td>F-01</td><td>指定フォルダ(サブフォルダ含む)を監視し、.docx/.odt/.doc/.pdfを自動登録する</td><td>必須</td></tr>
+<tr><td>F-02</td><td>追加・上書き・削除・改名を検知し、該当文書のデータを自動で削除・再登録する(差し替えの単位は文書。計算は変更部分のみ)</td><td>必須</td></tr>
+<tr><td>F-03</td><td>曖昧な日本語の質問に、パス・ファイル名・ページ番号のみを候補順に回答する。本文の要約や医学的判断は出さない</td><td>必須</td></tr>
+<tr><td>F-04</td><td>別PCからはチャット画面のみ利用可。管理画面・管理APIはサーバー側で接続元がサーバー自身(127.0.0.1 / ::1)の場合だけ許可する</td><td>必須</td></tr>
+<tr><td>F-05</td><td>管理画面: 監視フォルダ設定、登録状況、失敗一覧、再登録、同義語辞書の編集</td><td>必須</td></tr>
+<tr><td>F-06</td><td>完全オフライン。モデル・変換ソフトをインストーラーに同梱し、外部通信をしない</td><td>必須</td></tr>
+<tr><td>F-07</td><td>PC起動時に自動で常駐開始する(Windowsサービス)</td><td>必須</td></tr>
+<tr><td>F-08</td><td>回答にファイルの更新日時を添える(指定の3項目に加える提案)</td><td>任意</td></tr>
+<tr><td>F-09</td><td>「役に立った/違う」の記録(精度改善用)。質問文の保存は既定でオフ(個人情報混入の防止)</td><td>任意</td></tr>
+</table>
+
+<h2>8. 非機能要件</h2>
+<table><tr><th style="width:18%">区分</th><th>基準(目標値)</th></tr>
+<tr><td>動作環境</td><td>i5(AVX2)、RAM 8GB、GPUなし、空き容量5GB以上</td></tr>
+<tr><td>応答</td><td>1万ページ登録時に質問から3秒以内</td></tr>
+<tr><td>反映</td><td>差し替え後、通常の文書は5分以内に反映</td></tr>
+<tr><td>メモリ</td><td>待機時1GB以下。文書変換は1件ずつ、低い優先度で実行</td></tr>
+<tr><td>精度(受入)</td><td>実マニュアルと現場の質問50〜100問で、正解が5位以内90%以上、ページ番号の一致95%以上</td></tr>
+<tr><td>安全</td><td>回答は参照先の案内のみ。利用者が原本を確認する運用とする</td></tr>
+<tr><td>セキュリティ</td><td>ファイアウォール許可はプライベート/ドメインのネットワークのみ。インターネットに公開しない</td></tr>
+</table>
+
+<h2>9. 技術構成と配布</h2>
+<table><tr><th>役割</th><th>採用候補</th><th>ライセンス(配布前に再確認)</th></tr>
+<tr><td>言語・ビルド</td><td>C++17/20、CMake、MSVC</td><td>—</td></tr>
+<tr><td>推論・分かち書き</td><td>ONNX Runtime、SentencePiece</td><td>MIT / Apache-2.0</td></tr>
+<tr><td>埋め込みモデル</td><td>multilingual-e5-small(int8: 約118MB)</td><td>MIT</td></tr>
+<tr><td>文書変換</td><td>LibreOffice(画面なし実行)。Wordがある場合はWordでのPDF化を選択可</td><td>MPL-2.0 ほか</td></tr>
+<tr><td>PDF本文抽出</td><td>PDFium</td><td>BSD系</td></tr>
+<tr><td>DB</td><td>SQLite</td><td>パブリックドメイン</td></tr>
+<tr><td>Webサーバー</td><td>cpp-httplib+HTML/JavaScript画面</td><td>MIT</td></tr>
+<tr><td>インストーラー</td><td>Inno Setup(単一の.exe)</td><td>商用利用の条件を確認</td></tr>
+</table>
+<p>インストーラー(<code>ManualFinderSetup.exe</code>)はアプリ、モデル、LibreOffice、日本語フォントの扱い、サービス登録、ファイアウォール設定、アンインストールを含む。サイズは0.5〜1GB程度の見込み <span class="tag i">[合理的推定]</span>。USBメモリで持ち込む。</p>
+
+<h2>10. リスクと見落としやすい点</h2>
+<table><tr><th style="width:32%">リスク</th><th>内容</th><th style="width:36%">対策</th></tr>
+<tr><td><b>ページ番号のずれ</b></td><td>docxのページは固定されておらず、LibreOfficeとWord、フォントの有無で変わる <span class="tag i">[推定]</span>(Wordとの比較は未実施)</td><td>実文書で照合。Wordと同じフォントを使う。ずれる場合はWordで変換、またはPDF版の配置</td></tr>
+<tr><td>画像・図だけのページ</td><td>本文が抽出できず検索できない</td><td>管理画面で警告。必要ならOCRを追加</td></tr>
+<tr><td>表・テキストボックス</td><td>抽出順が崩れることがある</td><td>実文書で確認</td></tr>
+<tr><td>旧版・重複文書</td><td>古い手順を案内する危険</td><td>旧版は監視対象外へ移す運用、更新日時の表示</td></tr>
+<tr><td>専門略語</td><td>院内独自の略語はモデルが知らない</td><td>同義語辞書を現場で育てる</td></tr>
+<tr><td>開いているファイル</td><td>保存途中・ロック中の読み込み</td><td>待機と再試行</td></tr>
+<tr><td>サーバー停止</td><td>1台構成のため全員が使えない</td><td>自動起動、索引は原本から再作成可能</td></tr>
+<tr><td>長期の保守</td><td>オフラインのため更新は手作業</td><td>上書きインストールで索引・辞書を引き継ぐ</td></tr>
+</table>
+
+<h2>11. 開発の進め方</h2>
+<table><tr><th style="width:8%">段階</th><th>内容</th><th style="width:40%">次へ進む条件</th></tr>
+<tr><td>0</td><td>実文書10〜20件と現場の質問30問で本PoCを再実行。対象PCで速度を測定</td><td>5位以内90%、ページ一致95%</td></tr>
+<tr><td>1</td><td>C++の中核(監視・変換・索引・検索)をコマンドラインで作成</td><td>差し替え・削除の試験に合格</td></tr>
+<tr><td>2</td><td>チャット画面、管理画面、接続元制限</td><td>別PCから管理機能に入れないこと</td></tr>
+<tr><td>3</td><td>インストーラー作成、未接続の実機で導入試験</td><td>ネットワーク無しで導入・起動できること</td></tr>
+<tr><td>4</td><td>現場試用と辞書調整</td><td>受入基準の達成</td></tr>
+</table>
+</body></html>
