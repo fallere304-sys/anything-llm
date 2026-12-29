@@ -1,4 +1,5 @@
-// マニュアル検索デモ (Windows 10 x64)。127.0.0.1 のみで待ち受ける実演用の最小版。
+// マニュアル検索デモ (Windows 10 x64)。実演用の最小版。
+// ホストPC(ループバック接続)は管理画面、同じネットワークの別PCはチャット画面と検索だけ。
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -155,6 +156,19 @@ static fs::path findSoffice() {
   return {};
 }
 
+// 接続元で判定する。ヘッダー(X-Forwarded-For 等)は信用しない。
+static bool isHost(const httplib::Request& req) {
+  const std::string& a = req.remote_addr;
+  return a == "::1" || a.rfind("127.", 0) == 0 || a.rfind("::ffff:127.", 0) == 0;
+}
+
+static std::string lanUrl(int port) {
+  wchar_t name[256];
+  DWORD n = 256;
+  if (!GetComputerNameExW(ComputerNamePhysicalDnsHostname, name, &n)) return {};
+  return "http://" + utf8(name) + ":" + std::to_string(port) + "/";
+}
+
 // 原本は読むだけ。作業フォルダの英数字名コピーを LibreOffice で PDF にする。
 static fs::path toPdf(const fs::path& src) {
   fs::path soffice = findSoffice();
@@ -284,6 +298,7 @@ static void indexFolder(std::string folder) {
     g_docs = std::move(next);
     g_folder = folder;
     g_errors = errors;
+    std::ofstream(g_dataDir / L"folder.txt", std::ios::binary) << folder;  // 次回起動時に読み直す
     g_status = "読み込み完了: " + std::to_string(g_docs.size()) + "ファイル / " + std::to_string(pages) + "ページ";
     g_busy = false;
   } catch (const std::exception& e) {
@@ -291,6 +306,14 @@ static void indexFolder(std::string folder) {
     g_status = std::string("フォルダを読めません: ") + e.what();
     g_busy = false;
   }
+}
+
+static void startIndex(const std::string& folder) {
+  std::lock_guard<std::mutex> lock(g_mu);
+  if (folder.empty() || g_busy) return;
+  g_busy = true;
+  g_status = "読み込みを開始します";
+  std::thread(indexFolder, folder).detach();
 }
 
 static json search(const std::string& question) {
@@ -342,34 +365,44 @@ int wmain(int argc, wchar_t** argv) {
   }
 
   httplib::Server svr;
-  // 他サイトの画面からの操作を防ぐため、Host と Content-Type を確認する
+  svr.set_payload_max_length(16 * 1024);
+  // ホストPCのブラウザ経由で他サイトから操作されないよう Host を確認する。POST は JSON のみ受け付ける。
   svr.set_pre_routing_handler([port](const httplib::Request& req, httplib::Response& res) {
     std::string host = req.get_header_value("Host"), p = ":" + std::to_string(port);
-    bool ok = host == "127.0.0.1" + p || host == "localhost" + p;
+    bool ok = !isHost(req) || host == "127.0.0.1" + p || host == "localhost" + p;
     if (req.method == "POST") ok = ok && req.get_header_value("Content-Type").rfind("application/json", 0) == 0;
     if (ok) return httplib::Server::HandlerResponse::Unhandled;
     res.status = 403;
     return httplib::Server::HandlerResponse::Handled;
   });
-  svr.Get("/", [](const httplib::Request&, httplib::Response& res) {
-    res.set_content(readFile(g_appDir / L"index.html"), "text/html; charset=utf-8");
+  svr.Get("/", [](const httplib::Request& req, httplib::Response& res) {
+    res.set_content(readFile(g_appDir / (isHost(req) ? L"index.html" : L"chat.html")), "text/html; charset=utf-8");
   });
-  svr.Get("/api/status", [](const httplib::Request&, httplib::Response& res) {
+  svr.Get("/chat", [](const httplib::Request&, httplib::Response& res) {
+    res.set_content(readFile(g_appDir / L"chat.html"), "text/html; charset=utf-8");
+  });
+  svr.Get("/api/status", [port](const httplib::Request& req, httplib::Response& res) {
     std::lock_guard<std::mutex> lock(g_mu);
-    json j{{"status", g_status}, {"folder", g_folder}, {"busy", g_busy}, {"errors", g_errors}};
+    // 別PCには、使える状態かどうかだけを返す(フォルダ名やエラー内容は返さない)
+    json j{{"ready", !g_docs.empty()}, {"busy", g_busy}};
+    if (isHost(req)) {
+      j["status"] = g_status;
+      j["folder"] = g_folder;
+      j["errors"] = g_errors;
+      j["lanUrl"] = lanUrl(port);
+    }
     res.set_content(j.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
   });
   svr.Post("/api/index", [](const httplib::Request& req, httplib::Response& res) {
+    if (!isHost(req)) {
+      res.status = 403;
+      return;
+    }
     json j = json::parse(req.body, nullptr, false);
     std::string folder = j.is_object() ? j.value("folder", "") : "";
     while (!folder.empty() && (folder.front() == '"' || folder.front() == ' ')) folder.erase(0, 1);
     while (!folder.empty() && (folder.back() == '"' || folder.back() == ' ')) folder.pop_back();
-    std::lock_guard<std::mutex> lock(g_mu);
-    if (!folder.empty() && !g_busy) {
-      g_busy = true;
-      g_status = "読み込みを開始します";
-      std::thread(indexFolder, folder).detach();
-    }
+    startIndex(folder);
     res.set_content("{}", "application/json");
   });
   svr.Post("/api/search", [](const httplib::Request& req, httplib::Response& res) {
@@ -379,13 +412,15 @@ int wmain(int argc, wchar_t** argv) {
     res.set_content(out.dump(-1, ' ', false, json::error_handler_t::replace), "application/json");
   });
 
-  if (!svr.bind_to_port("127.0.0.1", port)) {
+  if (!svr.bind_to_port("0.0.0.0", port)) {
     printf("ポート %d が使用中です。すでに起動していないか確認してください。\nEnterで終了します\n", port);
     getchar();
     return 1;
   }
   std::string url = "http://127.0.0.1:" + std::to_string(port) + "/";
-  printf("起動しました: %s\nこの黒い画面を閉じると終了します。\n", url.c_str());
+  printf("起動しました。\n  このPC(管理画面): %s\n  別のPC(チャット): %s\nこの黒い画面を閉じると終了します。\n",
+         url.c_str(), lanUrl(port).c_str());
+  startIndex(readFile(g_dataDir / L"folder.txt"));
   fflush(stdout);
   if (openBrowser) ShellExecuteA(nullptr, "open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
   svr.listen_after_bind();
