@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>マニュアル検索(デモ)</title>
+<style>
+body{font-family:"Meiryo","Yu Gothic UI",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#1c2430}
+h1{font-size:20px;border-bottom:3px solid #1f5f99;padding-bottom:6px}
+.row{display:flex;gap:8px;margin:10px 0}input{flex:1;font-size:16px;padding:8px}button{font-size:15px;padding:8px 14px;cursor:pointer}
+.hit{border:1px solid #b8c2cf;border-radius:6px;padding:8px 12px;margin:8px 0}
+.path{font-size:12px;color:#4a5566;word-break:break-all;margin-right:8px}
+.small{font-size:12px;color:#4a5566}.err{color:#a3262f;font-size:12px}
+</style></head><body>
+<h1>マニュアル検索(デモ)</h1>
+<div class="row"><input id="folder" placeholder="マニュアルのフォルダ 例: C:\manual または \\サーバー名\共有名\manual"><button id="load">読み込む</button></div>
+<div id="status" class="small"></div><div id="errors" class="err"></div>
+<form id="form" class="row"><input id="q" placeholder="例: 点滴の交換日数が載っているマニュアルは？"><button>探す</button></form>
+<div class="small">候補を近い順に表示します。該当するマニュアルがなくても候補は出ます。必ず原本を確認してください。</div>
+<div id="results"></div>
+<script>
+const $ = id => document.getElementById(id);
+const post = (url, body) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)}).then(r => r.json());
+const el = (tag, text, cls) => { const e = document.createElement(tag); e.textContent = text; if (cls) e.className = cls; return e; };
+async function poll() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    $("status").textContent = s.status;
+    $("errors").replaceChildren(...s.errors.map(x => el("div", x)));
+    $("load").disabled = s.busy;
+    if (s.folder && !$("folder").value) $("folder").value = s.folder;
+  } catch { $("status").textContent = "アプリが終了しています"; }
+  setTimeout(poll, 1000);
+}
+$("load").onclick = () => post("/api/index", {folder: $("folder").value});
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  $("results").replaceChildren(el("p", "検索中…"));
+  const hits = await post("/api/search", {q: $("q").value});
+  $("results").replaceChildren(...(hits.length ? hits.map((h, i) => {
+    const box = el("div", "", "hit"), copy = el("button", "場所をコピー");
+    copy.onclick = () => navigator.clipboard.writeText(h.path);
+    box.append(el("div", `${i + 1}. ${h.name} … ${h.page}ページ`), el("span", h.path, "path"), copy);
+    return box;
+  }) : [el("p", "候補がありません。先にフォルダを読み込んでください。")]));
+};
+poll();
+</script></body></html>
